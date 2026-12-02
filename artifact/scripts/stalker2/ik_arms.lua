@@ -124,6 +124,12 @@ local function getGloveHandTransform(hand, mesh)
 	return compose(makeTransform(definition["Location"], definition["Rotation"]), root)
 end
 
+-- HB for the current rig (stalker2/game_left_grip.lua builds its glove offset G = HB^-1 * grip with it, so the
+-- conversion below lands the rig's hand bone on the game's grip: L = E^-1 * grip)
+function M.getGloveHandTransform(hand)
+	return getGloveHandTransform(hand, ik.getCurrentMesh())
+end
+
 -- L = E^-1 * HB * G. Recomputed only when an input changes (Entry re-attaches every few frames on some paths).
 local offsetCache = {}
 local function convertGloveOffset(hand, rotationOffset, locationOffset)

@@ -22,6 +22,8 @@ local scopeController = require("Base.scope") -- Require the scope controller
 local uevrUtils = require("libs/uevr_utils") -- REQUIRED for attachment logic
 local magReload = require("stalker2.mag_reload") -- REQUIRED for attachment logic
 local ptmReload = require("stalker2.ptm_manual_reload") -- True Manual Reload for PTM
+local gameLeftGrip = require("stalker2.game_left_grip") -- two-handing on the game's own left grip (2026-12-02)
+local manualPump = require("stalker2.manual_pump") -- pump shotguns: pump by hand after each shot (2026-12-02)
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
 require("stalker2.muzzle_flash_fix") -- keeps the muzzle flash on the barrel (the game offsets it per shot)
 local gestureKeys = require("stalker2.gesturekeys") -- analog quiet window while a gesture key is delivered
@@ -422,6 +424,8 @@ local lastClimbingState = false
 local currentScopeName = nil
 local lastScopeMesh = nil
 local lastTwoHandingState = false
+local lastGameGripState = false  -- two-handing on the game's own left grip (stalker2/game_left_grip.lua)
+local gameGripAttached = false   -- the off hand was last attached with the game grip offsets
 local lastReloadState = false
 local lastDetectorState = false
 local lastGuitarState = false
@@ -996,6 +1000,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
             pcall(binoculars.onLevelChange) -- same: old-world lens discs/capture are gone with the pawn
             pcall(ptmReload.onLevelChange) -- and the reload montage / proxy mesh caches (/Game assets, freed on loads)
+            pcall(gameLeftGrip.onLevelChange) -- old-world hand / rig components: forget, never touch
+            pcall(manualPump.onLevelChange)   -- same for the shotgun pump parts
+            gameGripAttached = false
             gamepadState:Reset()
             -- Reset aim-method state machine so stale lastMenuState from the previous
             -- session doesn't suppress the menu-exit enforce window on load.
@@ -1654,6 +1661,29 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 local currentReloadState = gameState.isReloading or isReloadMontageActive or isMagazineMontageActive or isWeaponModMontageActive
                 local currentTwoHandingState = gameState.isTwoHanding
 
+                -- Game left grip (stalker2/game_left_grip.lua, 2026-12-02): measure the game's own left grip per
+                -- weapon while the arms show the plain hold, and decide whether this two-hand hold puts the off hand
+                -- exactly there (fingers copied live from the game arms) instead of the tuned reload socket offsets.
+                local gameGripWeaponName = (currentWeaponName and not isMeleeItem(currentWeaponName)) and currentWeaponName or nil
+                local gameGripBusy = currentMontageState or currentReloadState or ptmReload.isActive()
+                    or gameState.inMenu or gameState.isInventoryPDA
+                local okGG, errGG = pcall(gameLeftGrip.update, { weaponName = gameGripWeaponName,
+                    weaponMesh = gameState._frameWeapon, busy = gameGripBusy })
+                if not okGG then print("[GameLeftGrip] update: " .. tostring(errGG)) end
+                local okMP, errMP = pcall(manualPump.update, { weaponName = gameGripWeaponName,
+                    weaponMesh = gameState._frameWeapon, busy = gameGripBusy })
+                if not okMP then print("[ManualPump] update: " .. tostring(errMP)) end
+                -- false, or the grip version: it changes with the held weapon's attachments / a new measurement, so
+                -- the change check below re-seats the hand whenever the game's grip for this weapon changes
+                local currentGameGripState = false
+                if currentTwoHandingState and not currentReloadState and not currentDetectorState then
+                    currentGameGripState = gameLeftGrip.gripState()
+                end
+                -- the finger copy runs only while the hand really sits on the game grip; turning it off restores
+                -- the fingers right away, before the release path below re-poses the hand
+                gameLeftGrip.setActive(currentGameGripState ~= false and gameGripAttached and not currentMontageState
+                    and not ptmReload.isActive())
+
                 -- Montage Attachment (Highest Priority, affects BOTH hands)
                 if currentMontageState ~= lastMontageState then
                     local pawn = gameState:GetLocalPawn()
@@ -1910,6 +1940,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     if currentSupportHandState ~= lastSupportHandState or
                        currentReloadState ~= lastReloadState or
                        currentTwoHandingState ~= lastTwoHandingState or
+                       currentGameGripState ~= lastGameGripState or
                        currentDetectorState ~= lastDetectorState or
                         currentWeaponName ~= lastWeaponName or
                         lastMontageState or
@@ -1941,9 +1972,22 @@ uevr.sdk.callbacks.on_pre_engine_tick(
 
                         if (currentSupportHandState or currentDetectorState) and not ptmReload.isActive() then
                             -- Attachment logic (Weapon only)
-                            if (currentSupportHandState and (currentSupportHandState ~= lastSupportHandState or lastMontageState)) or (currentTwoHandingState and currentWeaponName ~= lastWeaponName) then
+                            if (currentSupportHandState and (currentSupportHandState ~= lastSupportHandState or lastMontageState)) or (currentTwoHandingState and currentWeaponName ~= lastWeaponName)
+                                or (currentSupportHandState and currentGameGripState ~= lastGameGripState) then -- two-hand <-> reload switches the socket
+                                gameGripAttached = false
                                 if weaponMesh then
                                     if not Config.disableReloadAttachment then
+                                        -- The game's own left grip: the hand bone lands exactly on it, the game's finger
+                                        -- pose is copied on every tick (gameLeftGrip.setActive above), no static pose.
+                                        -- (parent = the weapon, or the shotgun fore-end part with manual pump on)
+                                        local ggParent, ggSocket, ggRot, ggLoc = nil, nil, nil, nil
+                                        if currentGameGripState ~= false then
+                                            ggParent, ggSocket, ggRot, ggLoc = gameLeftGrip.getAttach(weaponMesh)
+                                        end
+                                        if ggParent ~= nil then
+                                            hands.attachHandToMeshBlended(supportHand, ggParent, ggSocket, ggRot, ggLoc, Config.supportHandBlendTime)
+                                            gameGripAttached = true
+                                        else
                                         -- Glides onto the socket over supportHandBlendTime (0 = instant snap)
                                         hands.attachHandToMeshBlended(supportHand, weaponMesh, Config.reloadSocketName or "jnt_l_hand", Config.reloadHandRotation, Config.reloadHandLocation, Config.supportHandBlendTime)
                                         -- Force pose restoration (Prefer cached pose to avoid "montage-clobbered" captures)
@@ -1952,6 +1996,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                                             -- Fingers curl into the grip over fingerCurlTime (0 = instant)
                                             hands.setHandPoseBlended(supportHand, handPose, Config.fingerCurlTime)
                                             -- print("[HandPose] Restored CORRECT pose for " .. tostring(currentWeaponName))
+                                        end
                                         end
                                     else
                                         -- If disabled, ensure we are on controller (detach from gun if needed)
@@ -1973,6 +2018,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                         else
                             -- Detach handlers if we just stopped using support/detector
                             local supportHand = 1 - Config.dominantHand
+                            gameGripAttached = false
                             -- Glides back to the controller over supportHandBlendTime (0 = instant snap).
                             -- Snaps when the weapon is gone (holstered / stripped by a Burer): the glide
                             -- starts from the old weapon's socket, which a stripped weapon carries away.
@@ -1992,6 +2038,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                         lastSupportHandState = currentSupportHandState
                         lastReloadState = currentReloadState
                         lastTwoHandingState = currentTwoHandingState
+                        lastGameGripState = currentGameGripState
                         lastDetectorState = currentDetectorState
                         lastWeaponName = currentWeaponName
                         lastWeaponModState = isWeaponModMontageActive
@@ -2088,6 +2135,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                              -- owns the hand then. Applying both every frame made the two poses
                              -- overwrite each other each tick (visible hand shake).
                              hands.setHandPose(supportHand, Config.reloadHandPose)
+                         elseif currentTwoHandingState and gameGripAttached then
+                             -- on the game's own left grip: stalker2/game_left_grip.lua copies the game's
+                             -- finger pose every post-engine tick; a static pose here would fight it
                          elseif currentTwoHandingState then
                              -- Try to get session-cached pose first, then weapon-specific profile pose
                              local specificPose = cachedLHPose or getSpecificHandPose(currentWeaponName)
@@ -2196,6 +2246,9 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
 
     -- Physical throws: RT is held back while a grenade / bolt is equipped and tapped on the release.
     physicalThrow.on_xinput_get_state(state)
+
+    -- Manual shotgun pump: RT is held back after a shot until the pump has been worked by hand.
+    pcall(manualPump.on_xinput_get_state, state)
 
     -- PERF (2026-09-08): removed a per-poll get_local_pawn that only fed
     -- magReload.check_reload_input, which is a disabled stub (returns false).
@@ -2623,6 +2676,20 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
         if rgC then Config.rackGrabRadius = rgV; changed = true end
     end
 
+    -- Manual shotgun pump (stalker2/manual_pump.lua): after each shot, pump by hand (two-handed, left hand on the
+    -- fore-end: back, then forward) before the next one. A new pump shotgun learns its pump from its first shot.
+    do
+        local mpChanged, mpNew = imgui.checkbox("Manual Shotgun Pump (two-hand the fore-end, pump back and forward after each shot)",
+            Config.manualShotgunPump == true)
+        if mpChanged then Config.manualShotgunPump = mpNew; changed = true end
+        if Config.manualShotgunPump == true then
+            imgui.text("  Pump: " .. manualPump.statusText())
+            if imgui.button("Forget learned shotgun pumps##mpump") then
+                uevrUtils.setTimeout(1, function() manualPump.forgetLearned() end) -- draw thread -> game thread
+            end
+        end
+    end
+
     -- Physical grenade / bolt throws on/off (tuning sliders live in Debug Dev Config > "Physical Throws")
     do
         local pt = Config.physicalThrow or {}
@@ -2935,6 +3002,17 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             local curlChanged, newCurl = imgui.slider_float("Finger Curl Time (s)", Config.fingerCurlTime or 0.3, 0.0, 1.0)
             if curlChanged then Config.fingerCurlTime = newCurl; changed = true end
             imgui.text("How long the off hand's fingers take to curl into the two-handed grip. 0 = instant.")
+            imgui.separator()
+
+            -- stalker2/game_left_grip.lua (2026-12-02)
+            local ggChanged, newGG = imgui.checkbox("Use the game's own left grip", Config.twoHandGameLeftGrip ~= false)
+            if ggChanged then Config.twoHandGameLeftGrip = newGG; changed = true end
+            imgui.text("Left hand exactly where the game holds the gun, game finger pose (Hands + IK).")
+            imgui.text("Measured once per weapon + attachments: hold it still, not aiming, ~2 s after equipping.")
+            imgui.text("Game left grip: " .. gameLeftGrip.statusText())
+            if imgui.button("Re-measure this weapon's left grip") then
+                uevrUtils.setTimeout(1, function() gameLeftGrip.remeasure() end) -- draw thread -> game thread
+            end
             imgui.separator()
 
             imgui.text("Clears the captured two-handed left hand pose for the")

@@ -13,6 +13,8 @@ Config = {
 	recoil = true,
 	hapticFeedback = true,
 	twoHandedAiming = true,
+	twoHandGameLeftGrip = true, -- two-handing: left hand on the game's own measured grip, game fingers (stalker2/game_left_grip.lua)
+	manualShotgunPump = true, -- pump shotguns: pump by hand after each shot (stalker2/manual_pump.lua)
 	handsMode = 1,  -- 1 = glove hands, 2 = IK arms (scripts/hands.lua, libs/ik.lua + data/ik_parameters.json)
     -- Virtual Stock
     virtualGunstock = true,
