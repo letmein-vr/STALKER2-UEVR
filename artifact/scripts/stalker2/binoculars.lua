@@ -649,7 +649,9 @@ function M.on_xinput_get_state(state)
             if c.haptics ~= false then
                 pcall(uevrUtils.triggerHapticVibration, Handed.Right, 0.0, 0.08, 1.0, 0.6)
             end
-            saveConfig()
+            -- deferred (2026-12-06): a zoom click is gameplay - no synchronous settings.json write here;
+            -- Entry.lua flushes it when a menu opens / on level change / script reset
+            if Config.requestSave then Config:requestSave() else saveConfig() end
         end
         uevrUtils.unpressButton(state, RIGHT_THUMB)
     else

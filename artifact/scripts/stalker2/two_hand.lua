@@ -105,11 +105,19 @@ end
 -- Called every tick from on_pre_engine_tick.
 -- Checks overlap between BoxCompLH (left hand) and ForegripBox.
 -- Sets TwoHandedStateActive and gameState.isTwoHanding accordingly.
+-- a box gone while two-handing (level change, rebuild) must not leave isTwoHanding stuck on
+local function releaseIfActive()
+    if TwoHandedStateActive then
+        TwoHandedStateActive = false
+        gameState.isTwoHanding = false
+    end
+end
+
 function M.update(pawn)
-    if not utils.validate_object(ForegripBox) then return end
+    if not utils.validate_object(ForegripBox) then releaseIfActive() return end
 
     local handBox = magReload.get_hand_box()
-    if not utils.validate_object(handBox) then return end
+    if not utils.validate_object(handBox) then releaseIfActive() return end
 
     -- Distance Early-Out Optimization
     -- Safe threshold: 3600 (approx 60cm distance)
@@ -139,12 +147,13 @@ function M.update(pawn)
 
     local isOverlapping = false
     local foregripAddress = ForegripBox:get_address()
+    -- address compare only: get_address() does not dereference, while exists() on every overlapped world component
+    -- adopted each one into UObjectHook's tracked set, every tick
     for _, comp in ipairs(overlapping) do
-        if comp and UEVR_UObjectHook.exists(comp) then
-            if comp:get_address() == foregripAddress then
-                isOverlapping = true
-                break
-            end
+        local ok, addr = pcall(function() return comp:get_address() end)
+        if ok and addr == foregripAddress then
+            isOverlapping = true
+            break
         end
     end
 

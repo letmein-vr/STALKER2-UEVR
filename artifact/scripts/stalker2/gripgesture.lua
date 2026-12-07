@@ -167,8 +167,10 @@ function GripGesture:EvaluateInternal(context)
             end
             self.gripRiseAt = nil
             self.graceCandidate = false
-            if self.gripGesture == motionControllers.RightGripAction
-               and _G.physicalThrowDefersGrip ~= nil and _G.physicalThrowDefersGrip() then
+            -- The throwing hand's grip (right or left, Config.dominantHand) only; gestures with noThrowDefer (the
+            -- chest grenade draw: its grip release IS the throw, see presets) fire on the press as usual.
+            if not self.noThrowDefer
+               and _G.physicalThrowDefersGrip ~= nil and _G.physicalThrowDefersGrip(self.gripGesture) then
                 self.deferredFire = true -- decided when the grip is released (see above)
                 return false
             end

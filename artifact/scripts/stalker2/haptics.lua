@@ -58,7 +58,18 @@ end
 
 updateHapticFeedback(Config.hapticFeedback)
 
+-- One pulse on a controller (0 = left, 1 = right), uevr_utils.triggerHapticVibration's scale: amplitude 0..1,
+-- frequency 1000. Used by stalker2/physical_throw.lua (thrown / queued / refused / ready).
+local function pulse(controllerIndex, delay, duration, amplitude)
+    pcall(function()
+        local source = controllerIndex == 0 and uevr.params.vr.get_left_joystick_source()
+            or uevr.params.vr.get_right_joystick_source()
+        uevr.params.vr.trigger_haptic_vibration(delay or 0.0, duration or 0.03, 1000.0, amplitude or 0.5, source)
+    end)
+end
+
 return {
-    updateHapticFeedback = updateHapticFeedback
+    updateHapticFeedback = updateHapticFeedback,
+    pulse = pulse
 }
 

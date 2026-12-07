@@ -2,7 +2,9 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include "uevr/API.hpp"
 #include "uevr/Plugin.hpp"
 #include <utility/PointerHook.hpp>
@@ -43,8 +45,17 @@ public:
     void on_pre_engine_tick(uevr::API::UGameEngine* engine, float delta) override;
 private:
     static SDK::FTransform *on_get_weapon_forward(void *actor, SDK::FTransform *out_transform, int8_t type);
-    static void on_set_scalar_value(void *materialInstance, uevr::API::FName name, float value);
-    static char on_set_scalar_value_mci(void *materialCollectionInstance, uevr::API::FName name, float value);
+
+    // Aim hook: the pawn's WeaponInHands component, cached per pawn (see get_cached_weapon_in_hands).
+    uevr::API::UObject* get_cached_weapon_in_hands();
+    std::mutex m_weapon_cache_mutex{};
+    uevr::API::UObject* m_cached_pawn{};
+    uevr::API::UObject* m_cached_weapon{};
+    uint64_t m_weapon_cache_time_ms{};
+    // Thread check for the aim hook: on_pre_engine_tick's thread, and one-time log flags.
+    std::atomic<DWORD> m_game_thread_id{0};
+    std::atomic<bool> m_aim_thread_logged{false};
+    std::atomic<bool> m_aim_offthread_logged{false};
     void hook();
     bool hook_aim();
 
@@ -57,17 +68,8 @@ private:
     int m_aim_resolve_attempts{0};
 
     int32_t m_on_get_weapon_forward_hook_id{};
-    int32_t m_on_set_scalar_value_hook_id{};
-    int32_t m_on_set_scalar_value_mci_id{};
     using get_weapon_forward_t = decltype(Stalker2VR::on_get_weapon_forward);
     get_weapon_forward_t* m_original_on_get_weapon_forward{};
-    using set_scalar_value_t = decltype(Stalker2VR::on_set_scalar_value);
-    set_scalar_value_t* m_original_set_scalar_value{};
-    using set_scalar_value_mci_t = decltype(Stalker2VR::on_set_scalar_value_mci);
-    set_scalar_value_mci_t* m_original_set_scalar_value_mci{};
 
-    bool m_scope_asset_loaded{false};
     
-    // Throttle interval in seconds 
-    const int ASSET_CHECK_INTERVAL_SECONDS = 5;
 };

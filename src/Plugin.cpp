@@ -83,65 +83,96 @@ Stalker2VR::~Stalker2VR() {
 
 }
 
-bool is_scope_active() {
-    auto pawn = API::get()->get_local_pawn(0);
-    if(!pawn) return false;
-    auto scope_component = pawn->get_property_data(L"PlayerOpticScopeComponent");
-    if(!scope_component) return false;
-    auto scope_active = *(uint8_t*)(*(uintptr_t*)scope_component + 0xA8);
-    return scope_active;
-}
-
-bool level_changed(API::UEngine* engine) {
-    static API::UObject* last_level = nullptr;
-    if(!engine) return false;
-
-    auto viewport_client = engine->get_property<API::UObject*>(L"GameViewport");
-    if(!viewport_client) return false;
-    auto world = viewport_client->get_property<API::UObject*>(L"World");
-    if(!world) return false;
-    auto level = world->get_property<API::UObject*>(L"PersistentLevel");
-    if(level != last_level) {
-        last_level = level;
-        return true;
+namespace {
+    // At most one log line per 10 s per call site (the aim hook can run every frame).
+    template <typename... Args>
+    void log_error_limited(uint64_t& last_ms, const char* fmt, Args... args) {
+        const auto now = GetTickCount64();
+        if(last_ms != 0 && now - last_ms < 10000) return;
+        last_ms = now;
+        API::get()->log_error(fmt, args...);
     }
-    return false;
-}
 
-API::UObject* get_weapon_in_hands() {
-    struct {
-        API::UClass* c;
-        API::TArray<API::UObject*> return_value{};
-    } component_params;
-    component_params.c = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.SkeletalMeshComponent");
+    // SkeletalMeshComponent class, resolved once. A find_uobject miss costs ~400 ms, so a failed lookup is only
+    // retried a few times, 10 s apart (an engine class is always there once the engine is up).
+    API::UClass* get_skeletal_mesh_component_class() {
+        static API::UClass* s_class = nullptr;
+        static uint64_t s_last_attempt_ms = 0;
+        static int s_attempts = 0;
+        if(s_class != nullptr) return s_class;
+        const auto now = GetTickCount64();
+        if(s_attempts >= 5 || (s_last_attempt_ms != 0 && now - s_last_attempt_ms < 10000)) return nullptr;
+        s_last_attempt_ms = now;
+        ++s_attempts;
+        s_class = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.SkeletalMeshComponent");
+        return s_class;
+    }
 
-    const auto pawn = API::get()->get_local_pawn(0);
+    // Full scan of the pawn's skeletal mesh components for the WeaponInHands mesh. Only runs when the per-pawn
+    // cache (Stalker2VR::get_cached_weapon_in_hands) is empty, invalid or due for its periodic re-check.
+    API::UObject* find_weapon_in_hands(API::UObject* pawn) {
+        static uint64_t s_last_error_ms = 0;
+        struct {
+            API::UClass* c;
+            API::TArray<API::UObject*> return_value{};
+        } component_params;
+        component_params.c = get_skeletal_mesh_component_class();
 
-    if (component_params.c != nullptr && pawn != nullptr) {
-        // either or.
-        pawn->call_function(L"K2_GetComponentsByClass", &component_params);
-
-        if (component_params.return_value.empty()) {
-            API::get()->log_error("Failed to find any SkeletalMeshComponents");
+        if (component_params.c == nullptr || pawn == nullptr) {
+            log_error_limited(s_last_error_ms, "[aim] SkeletalMeshComponent class or local pawn not available");
+            return nullptr;
         }
 
+        pawn->call_function(L"K2_GetComponentsByClass", &component_params);
+
         for (auto mesh : component_params.return_value) {
+            if(mesh == nullptr) continue;
             auto name = mesh->get_fname()->to_string();
             if(name.contains(L"WeaponInHands")) {
                 return mesh;
             }
         }
-    } else {
-        API::get()->log_error("Failed to find SkeletalMeshComponent class or local pawn");
+        return nullptr;
     }
-    return nullptr;
 }
 
-SDK::FTransform get_socket_transform(API::UObject* mesh, std::wstring_view socket_name, uint8_t transform_space = 0) {
+// The game reuses one WeaponInHands component per pawn across weapon swaps, so it is cached per pawn and only
+// re-resolved when the local pawn changes, when UObjectHook no longer knows it, or once a second as a safety net
+// (every 100 ms while the pawn has none). The old path did a class lookup, K2_GetComponentsByClass (an engine
+// array) and a string per component on every call of the aim getter.
+API::UObject* Stalker2VR::get_cached_weapon_in_hands() {
+    constexpr uint64_t RECHECK_MS = 1000;
+    constexpr uint64_t RECHECK_EMPTY_MS = 100;
+    const auto pawn = API::get()->get_local_pawn(0);
+
+    std::scoped_lock _{m_weapon_cache_mutex};
+    if(pawn == nullptr) {
+        m_cached_pawn = nullptr;
+        m_cached_weapon = nullptr;
+        return nullptr;
+    }
+
+    const auto now = GetTickCount64();
+    if(pawn == m_cached_pawn) {
+        const auto age = now - m_weapon_cache_time_ms;
+        if(m_cached_weapon == nullptr) {
+            if(age < RECHECK_EMPTY_MS) return nullptr;
+        } else if(age < RECHECK_MS && API::UObjectHook::exists(m_cached_weapon)) {
+            return m_cached_weapon;
+        }
+    }
+
+    m_cached_pawn = pawn;
+    m_cached_weapon = find_weapon_in_hands(pawn);
+    m_weapon_cache_time_ms = now;
+    return m_cached_weapon;
+}
+
+SDK::FTransform get_socket_transform(API::UObject* mesh, const API::FName& socket_name, uint8_t transform_space = 0) {
     {
         SDK::SceneComponent_GetSocketTransform socket_params{};
 
-        socket_params.InSocketName = API::FName{socket_name};
+        socket_params.InSocketName = socket_name;
         socket_params.TransformSpace = (SDK::ERelativeTransformSpace)transform_space;
         mesh->call_function(L"GetSocketTransform", &socket_params);
         return socket_params.ReturnValue;
@@ -152,95 +183,40 @@ SDK::FTransform* Stalker2VR::on_get_weapon_forward(/*SDK::APC*/void* actor, SDK:
     auto original_fn = g_plugin->m_original_on_get_weapon_forward;
     auto res = original_fn(actor, out_transform, type);
 
-    auto weapon = get_weapon_in_hands();
+    // Which thread calls the aim getter can't be told from the code: log it once (game thread = the thread
+    // on_pre_engine_tick runs on), and once more if it is ever called from another one. Behaviour is unchanged.
+    const auto tid = GetCurrentThreadId();
+    const auto game_tid = g_plugin->m_game_thread_id.load();
+    if(game_tid != 0) {
+        if(!g_plugin->m_aim_thread_logged.exchange(true)) {
+            API::get()->log_info("[aim] get_weapon_origin first called on thread %lu (%s, game thread %lu)",
+                (unsigned long)tid, tid == game_tid ? "the game thread" : "NOT the game thread", (unsigned long)game_tid);
+        }
+        if(tid != game_tid && !g_plugin->m_aim_offthread_logged.exchange(true)) {
+            API::get()->log_info("[aim] get_weapon_origin called off the game thread (thread %lu)", (unsigned long)tid);
+        }
+    }
+
+    auto weapon = g_plugin->get_cached_weapon_in_hands();
     if(weapon) {
         /* another candidate is AimSocket */
-        auto socket_transform = get_socket_transform(weapon, L"Muzzle", 0);
+        static const API::FName s_muzzle{L"Muzzle"};
+        auto socket_transform = get_socket_transform(weapon, s_muzzle, 0);
         res->Rotation = socket_transform.Rotation;
         res->Translation = socket_transform.Translation;
     }
     return res;
 }
 
-char Stalker2VR::on_set_scalar_value_mci(void *materialCollectionInstance, uevr::API::FName name, float value) {
-
-    static uevr::API::FName fOpticScopePhase{L"OpticScope_Phase", uevr::API::FName::EFindName::Find};
-
-    auto original_fn = g_plugin->m_original_set_scalar_value_mci;
-    //TODO check for hmd active
-    if(name == fOpticScopePhase && is_scope_active()) {
-        value = 1.0f;
-    }
-    return original_fn(materialCollectionInstance, name, value);
-}
-
-
-void Stalker2VR::on_set_scalar_value(void *materialInstance, uevr::API::FName name, float value) {
-    auto original_fn = g_plugin->m_original_set_scalar_value;
-    static uevr::API::FName fOpticCutOutEnabled{L"OpticCutoutEnabled", uevr::API::FName::EFindName::Find};
-    static uevr::API::FName fLensFlare{L"Lens_Flare", uevr::API::FName::EFindName::Find};
-    //TODO check for hmd active
-    if ((name == fLensFlare || name == fOpticCutOutEnabled) && is_scope_active()) {
-        value = 0.0f;
-    }
-    original_fn(materialInstance, name, value);
-}
 
 void Stalker2VR::on_initialize() {
     PLUGIN_LOG_ONCE("Stalker2VR::on_initialize()");
     hook();
-    // Asset loading moved to on_pre_engine_tick for stability
 }
 
-// using StaticLoadObject_t = uevr::API::UObject* (*)(uevr::API::UClass* ObjectClass, uevr::API::UObject* InOuter, const wchar_t *inName,const wchar_t *Filename, int32_t LoadFlags, struct UPackageMap* Sandbox, bool bAllowObjectReconciliation, const struct FLinkerInstancingContext* InstancingContext);
-
-// void Stalker2VR::on_pre_engine_tick(uevr::API::UGameEngine* engine, float delta) {
-//     static unsigned int monotonic = 0;
-//     if(!m_scope_asset_loaded || (monotonic++ > 50 && (monotonic = 0, level_changed(engine)))) {
-//         std::cout << "Level changed" << std::endl;
-//         load_asset();
-//     }
-// }
-
-// void Stalker2VR::load_asset() {
-//     auto mod = utility::get_executable();
-//     // StaticLoadObject
-//     static const auto func_signature = "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 58 FE FF FF 48 81 EC A8 02 00 00 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 98";
-//     static auto static_load_asset_func = utility::scan(mod, func_signature);
-//     if(!static_load_asset_func) {
-//         PLUGIN_LOG_ONCE_ERROR("Failed to find StaticLoadObject function");
-//         return;
-//     }
-//     auto func = (StaticLoadObject_t)static_load_asset_func.value();
-//     auto static_mesh_cl = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.StaticMesh");
-
-//     if(!static_mesh_cl) {
-//         PLUGIN_LOG_ONCE_ERROR("Failed to find StaticMesh class");
-//         return;
-//     }
-
-//     auto cylinder = func(static_mesh_cl, nullptr, L"/Engine/BasicShapes/Cylinder.Cylinder", nullptr, 0, nullptr, true, nullptr);
-
-//     if(!cylinder) {
-//         PLUGIN_LOG_ONCE_ERROR("Failed to load cylinder");
-//         return;
-//     }
-//     PLUGIN_LOG_ONCE("Loaded cylinder");
-//     m_scope_asset_loaded = true;
-// }
-
-// void Stalker2VR::on_custom_event(const char *event_name, const char *event_data) {
-//     static std::chrono::steady_clock::time_point last_load_asset_time{};
-//     const auto current_time = std::chrono::steady_clock::now();
-
-//     // Check if enough time has passed since the last event (1 second)
-//     if (event_name == std::string("LoadAsset") && (current_time - last_load_asset_time) >= std::chrono::seconds(1)) {
-//         last_load_asset_time = current_time;
-//         m_scope_asset_loaded = false;
-//     }
-// }
-
 void Stalker2VR::on_pre_engine_tick(API::UGameEngine* engine, float delta) {
+    m_game_thread_id.store(GetCurrentThreadId()); // for the aim hook's thread check
+
     // Only runs until the aim hook is placed (normally it already is, from on_initialize).
     if(m_aim_hook_done || ++m_aim_retry_ticks < AIM_RETRY_INTERVAL_TICKS) return;
     m_aim_retry_ticks = 0;
@@ -363,30 +339,4 @@ bool Stalker2VR::hook_aim() {
 
 void Stalker2VR::hook() {
     hook_aim();
-
-    // UMaterialInstanceDynamic::SetScalarParameterValue / UMaterialParameterCollectionInstance::SetScalarParameterValue
-    //
-    // DISABLED 2026-09-03: under UE 5.5.4 the nearest candidates for both read extra arguments (stack slot
-    // [rsp+0x140], xmm3) that the old 3-arg hooks never supply -> EXCEPTION_ACCESS_VIOLATION on level load.
-    // Until they are re-found correctly, the ADS scope material fix (flare/cutout) is inactive (cosmetic only).
-    // static const auto set_scalar_value_func_signature = "40 53 48 81 EC C0 00 00 00 48 8B D9 0F";
-    // static auto set_scalar_value_func = utility::scan(mod, set_scalar_value_func_signature);
-    // if(set_scalar_value_func) {
-    //     m_on_set_scalar_value_hook_id = API::get()->param()->functions->register_inline_hook((void*)set_scalar_value_func.value(), (void*)&on_set_scalar_value, (void**)&m_original_set_scalar_value);
-    //     if(m_on_set_scalar_value_hook_id == -1) {
-    //         PLUGIN_LOG_ONCE_ERROR("Failed to hook on_set_scalar_value");
-    //     }
-    // } else {
-    //     PLUGIN_LOG_ONCE_ERROR("Failed to find set_scalar_value function");
-    // }
-    // static const auto set_scalar_value_mci_func_signature = "F3 0F 11 54 24 18 48 89 54 24 10 53 55 56 48";
-    // static auto set_scalar_value_mci_func = utility::scan(mod, set_scalar_value_mci_func_signature);
-    // if(set_scalar_value_mci_func) {
-    //     m_on_set_scalar_value_mci_id = API::get()->param()->functions->register_inline_hook((void*)set_scalar_value_mci_func.value(), (void*)&on_set_scalar_value_mci, (void**)&m_original_set_scalar_value_mci);
-    //     if(m_on_set_scalar_value_mci_id == -1) {
-    //         PLUGIN_LOG_ONCE_ERROR("Failed to hook m_on_set_scalar_value_mci_id");
-    //     }
-    // } else {
-    //     PLUGIN_LOG_ONCE_ERROR("Failed to find set_scalar_value_mci function");
-    // }
 }

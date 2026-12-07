@@ -349,9 +349,17 @@ local autoCreateArms = true
 -- for seconds, and uevrUtils.getValid() returned nil for it every tick ("SolveVRArmIK: Mesh is not
 -- valid" x236) so the solver never ran. Never gate lib-owned, just-created components on exists().
 -- Declared up here because Rig:create()/updateBonesVisibility() above the solver code use it.
+-- exists() first (a hash lookup; the current backend adopts fresh objects there, see controllers.lua); the
+-- get_full_name probe (builds the whole path string) is only the fallback for an object exists() refuses.
+-- This runs ~6-8 times per frame (rig tick, controller targets, solve, stretch, full-body shoulders).
+local function meshAnswersName(mesh)
+	return mesh:get_full_name() ~= nil
+end
 local function isMeshAlive(mesh)
 	if mesh == nil or type(mesh) ~= "userdata" then return false end
-	local ok, r = pcall(function() return mesh:get_full_name() ~= nil end)
+	local okExists, exists = pcall(UEVR_UObjectHook.exists, mesh)
+	if okExists and exists then return true end
+	local ok, r = pcall(meshAnswersName, mesh)
 	return ok and r
 end
 
@@ -394,7 +402,32 @@ function M.print(text, logLevel)
 	end
 end
 
+-- Plain-Lua vector helpers for the per-tick solve (each replaced a kismet UFunction call). They accept engine
+-- vectors (Vector3d), struct objects and {X,Y,Z} tables, and return Vector3d - the type kismet returned.
+local function vx_(v) return v.X or v.x or v[1] or 0.0 end
+local function vy_(v) return v.Y or v.y or v[2] or 0.0 end
+local function vz_(v) return v.Z or v.z or v[3] or 0.0 end
+local function vsub(a, b)
+	return Vector3d.new(vx_(a) - vx_(b), vy_(a) - vy_(b), vz_(a) - vz_(b))
+end
+local function vscale(v, s)
+	return Vector3d.new(vx_(v) * s, vy_(v) * s, vz_(v) * s)
+end
+local function clampf(value, minValue, maxValue)
+	if value < minValue then return minValue end
+	if value > maxValue then return maxValue end
+	return value
+end
+
 local function ProjectVectorOnToPlane(vec, planeNormal)
+	if vec ~= nil and planeNormal ~= nil then
+		-- Same as UKismetMathLibrary::ProjectVectorOnToPlane (FVector::VectorPlaneProject): V - N * (V|N), with N
+		-- used as given (callers pass unit normals), without the UFunction call.
+		local x, y, z = vx_(vec), vy_(vec), vz_(vec)
+		local nx, ny, nz = vx_(planeNormal), vy_(planeNormal), vz_(planeNormal)
+		local d = x * nx + y * ny + z * nz
+		return Vector3d.new(x - nx * d, y - ny * d, z - nz * d)
+	end
 	if kismet_math_library.ProjectVectorOnToPlane ~= nil then
         return kismet_math_library:ProjectVectorOnToPlane(vec, planeNormal)
     else
@@ -559,7 +592,7 @@ local function newIKState()
 end
 
 local function executeIsHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_hidden", ...)
 end
 
 function M.new(options)
@@ -620,7 +653,7 @@ end
 
 
 local function executeIsAnimatingFromMeshCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_animating_from_mesh", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_animating_from_mesh", ...)
 end
 
 local function getRigParams(rigId)
@@ -719,7 +752,7 @@ getAccessoryBlendTarget = function(hand, controller, handStatus)
 end
 
 local function executeGetCustomAnimationInitialTransformCallback(...)
-	return uevrUtils.executeUEVRCallbacks("get_custom_animation_initial_transform", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacks("get_custom_animation_initial_transform", ...)
 end
 function M.registerGetCustomAnimationInitialTransformCallback(func)
 	uevrUtils.registerUEVRCallback("get_custom_animation_initial_transform", func)
@@ -729,7 +762,7 @@ end
 -- when the solver was activated. Some games need this; others snap/distort if it runs.
 local setInitialTransformOnAnimationCompleteEnabled = true
 local function executeIsSetInitialTransformOnAnimationCompleteEnabledCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_set_initial_transform_on_animation_complete_enabled", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_set_initial_transform_on_animation_complete_enabled", ...)
 end
 function M.setInitialTransformOnAnimationCompleteEnabled(val)
 	setInitialTransformOnAnimationCompleteEnabled = val == true
@@ -1983,7 +2016,7 @@ local function getBoneDirCS(mesh, fromBone, toBone)
 	local a = mesh:GetBoneLocationByName(toBoneFName(fromBone), EBoneSpaces.ComponentSpace)
 	local b = mesh:GetBoneLocationByName(toBoneFName(toBone), EBoneSpaces.ComponentSpace)
 	if a == nil or b == nil then return nil end
-	return safeNormalize(kismet_math_library:Subtract_VectorVector(b, a))
+	return safeNormalize(vsub(b, a))
 end
 
 -- Stable, head/target independent pole reference computed from the rest pose in component space.
@@ -1994,9 +2027,9 @@ local function getBendPoleRefCS(mesh, rootBone, jointBone, endBone)
 	local j = mesh:GetBoneLocationByName(toBoneFName(jointBone), EBoneSpaces.ComponentSpace)
 	local e = mesh:GetBoneLocationByName(toBoneFName(endBone), EBoneSpaces.ComponentSpace)
 	if s == nil or j == nil or e == nil then return nil end
-	local reach = safeNormalize(kismet_math_library:Subtract_VectorVector(e, s))
+	local reach = safeNormalize(vsub(e, s))
 	if reach == nil or mathLib.vectorLengthLessThan(reach, 0.0001) then return nil end
-	local elbowOffset = kismet_math_library:Subtract_VectorVector(j, s)
+	local elbowOffset = vsub(j, s)
 	local pole = safeNormalize(ProjectVectorOnToPlane(elbowOffset, reach))
 	if pole == nil or mathLib.vectorLengthLessThan(pole, 0.0001) then return nil end
 	return pole
@@ -2119,7 +2152,7 @@ local function alignBoneAxisToDirCS(mesh, boneName, childBoneName, desiredDirCS,
 	if desiredDir == nil or vectorLengthLessThan(desiredDir, 0.0001) then return currentRot end
 
 	local dot = vectorDot(currentDir, desiredDir) or 1.0
-	dot = kismet_math_library:FClamp(dot, -1.0, 1.0)
+	dot = clampf(dot, -1.0, 1.0)
 	--local swingAngleDeg = kismet_math_library:RadiansToDegrees(kismet_math_library:Acos(dot))
 	local swingAngleDeg = math.deg(math.acos(dot))
 	if swingAngleDeg == nil then return currentRot end
@@ -2229,7 +2262,7 @@ local function alignBoneAxisToDirCSEnhanced(mesh, boneName, childBoneName, desir
 	if desiredDir == nil or vectorLengthLessThan(desiredDir, 0.0001) then return currentRot end
 
 	local dot = vectorDot(currentDir, desiredDir) or 1.0
-	dot = kismet_math_library:FClamp(dot, -1.0, 1.0)
+	dot = clampf(dot, -1.0, 1.0)
 	local swingAngleDeg = math.deg(math.acos(dot))
 	if swingAngleDeg == nil then return currentRot end
 
@@ -2497,8 +2530,14 @@ function Rig:solveTwoBone(solverParams)
     --------------------------------------------------------------
     -- 5. Run IK solver
     --------------------------------------------------------------
-    local outJointWS = uevrUtils.vector()
-    local outEndWS   = uevrUtils.vector()
+    -- Out params, created once per solver state (two struct allocations per hand per tick before). Their values
+    -- are only used within this solve.
+    if state.outJointWS == nil then
+        state.outJointWS = uevrUtils.vector()
+        state.outEndWS = uevrUtils.vector()
+    end
+    local outJointWS = state.outJointWS
+    local outEndWS   = state.outEndWS
 
 	---@diagnostic disable-next-line: need-check-nil, undefined-field
     UKismetAnimationLibrary:K2_TwoBoneIK(
@@ -2519,8 +2558,8 @@ function Rig:solveTwoBone(solverParams)
     --------------------------------------------------------------
     -- 6. Reconstruct rotations from solved positions
     --------------------------------------------------------------
-	local upperDirWS = safeNormalize(kismet_math_library:Subtract_VectorVector(outJointWS, shoulderWS))
-	local lowerDirWS = safeNormalize(kismet_math_library:Subtract_VectorVector(outEndWS, outJointWS))
+	local upperDirWS = safeNormalize(vsub(outJointWS, shoulderWS))
+	local lowerDirWS = safeNormalize(vsub(outEndWS, outJointWS))
 
 	--------------------------------------------------------------
 	-- 7. Build target rotations in ComponentSpace
@@ -2556,12 +2595,17 @@ function Rig:solveTwoBone(solverParams)
 	end
 
 	-- Opt-in per-solver mitigations (off by default so other games/arms are unchanged).
-	self:applyEnhancedStability(solverParams, state, {
-		upperDirCS = upperDirCS,
-		lowerDirCS = lowerDirCS,
-		poleCS = poleCS,
-		outwardWS = outwardWS,
-	})
+	-- context table reused per solver state (one table per hand per tick before)
+	local enhancedContext = state.enhancedContext
+	if enhancedContext == nil then
+		enhancedContext = {}
+		state.enhancedContext = enhancedContext
+	end
+	enhancedContext.upperDirCS = upperDirCS
+	enhancedContext.lowerDirCS = lowerDirCS
+	enhancedContext.poleCS = poleCS
+	enhancedContext.outwardWS = outwardWS
+	self:applyEnhancedStability(solverParams, state, enhancedContext)
 
 	-- Cache shoulder pole axis selection once.
 	local axisShoulder = self:getShoulderPoleAxis(mesh, RootBoneFName, JointBoneFName, EndBoneFName, solverParams, state)
@@ -2782,28 +2826,28 @@ function Rig:calculateProceduralJointTarget(shoulder_pos, elbow_pos, current_han
 		_, _, upperLen, lowerLen = self:calculateJointTargetForwardDistance(shoulder_pos, elbow_pos, current_hand_pos, state)
 	end
 
-	local reach = kismet_math_library:Subtract_VectorVector(current_hand_pos, shoulder_pos)
-	local reachLen = kismet_math_library:VSize(reach) or 0.0
+	local reach = vsub(current_hand_pos, shoulder_pos)
+	local reachLen = vsize(reach) or 0.0
 	if reachLen < 0.0001 then return elbow_pos end
 
 	local maxReach = math.max((upperLen + lowerLen) - 0.001, 0.001)
 	local clampedReachLen = math.min(reachLen, maxReach)
-	local reachDir = kismet_math_library:Divide_VectorFloat(reach, reachLen)
-	if reachDir == nil or kismet_math_library:VSize(reachDir) < 0.0001 then return elbow_pos end
+	local reachDir = vscale(reach, 1.0 / reachLen)
+	if reachDir == nil or vsize(reachDir) < 0.0001 then return elbow_pos end
 
 	local outwardDir = safeNormalize(ProjectVectorOnToPlane(outwardWS, reachDir))
-	if outwardDir == nil or kismet_math_library:VSize(outwardDir) < 0.0001 then return elbow_pos end
+	if outwardDir == nil or vsize(outwardDir) < 0.0001 then return elbow_pos end
 	local alongReach = ((upperLen * upperLen) - (lowerLen * lowerLen) + (clampedReachLen * clampedReachLen)) / (2.0 * clampedReachLen)
-	alongReach = kismet_math_library:FClamp(alongReach, 0.0, upperLen)
+	alongReach = clampf(alongReach, 0.0, upperLen)
 
 	local perpendicularDist = pole_vector_offset
 	local elbowOnPlane = shoulder_pos + (
-		kismet_math_library:Multiply_VectorFloat(reachDir, alongReach) +
-		kismet_math_library:Multiply_VectorFloat(outwardDir, perpendicularDist)
+		vscale(reachDir, alongReach) +
+		vscale(outwardDir, perpendicularDist)
 	)
 	local jointTargetOffset = pole_vector_offset or (upperLen * 0.35)
 
-	return elbowOnPlane + kismet_math_library:Multiply_VectorFloat(outwardDir, jointTargetOffset)
+	return elbowOnPlane + vscale(outwardDir, jointTargetOffset)
 end
 Rig.calculateProceduralJointTarget = uevrUtils.profiler:wrap("calculateProceduralJointTarget", Rig.calculateProceduralJointTarget)
 
@@ -2862,7 +2906,7 @@ function Rig:getMeshOutward(mesh, shoulderWS, jointWS, shoulderToHandVector, com
 				local rawTwistDeg = mathLib.signedAngleDegAroundAxis(outwardWS, ctrlPoleWS, reachWS)
 				if rawTwistDeg ~= nil then
 					rawTwistDeg = (((360 + rawTwistDeg) % 360) - 180)
-					rawTwistDeg = kismet_math_library:FClamp(rawTwistDeg, -wristTwistMax, wristTwistMax)
+					rawTwistDeg = clampf(rawTwistDeg, -wristTwistMax, wristTwistMax)
 					local appliedDeg = rawTwistDeg * wristTwistInfluence
 					if math.abs(appliedDeg) > 0.01 then
 						local deltaPoleRot = mathLib.rotatorFromAxisAndAngle(reachWS, appliedDeg)
@@ -2908,7 +2952,9 @@ end
 Rig.getMeshOutward = uevrUtils.profiler:wrap("getMeshOutward", Rig.getMeshOutward)
 
 function Rig:getShoulderPoleAxis(mesh, RootBone, JointBone, EndBone, solverParams, state)
-	local bonesKey = RootBone:to_string() .. "->" .. JointBone:to_string()
+	-- key built once per solver state, like getJointPoleAxis (two FName:to_string + a concat per hand per tick before)
+	if state.shoulderBonesKey == nil then state.shoulderBonesKey = RootBone:to_string() .. "->" .. JointBone:to_string() end
+	local bonesKey = state.shoulderBonesKey
 	if state.shoulderPoleAxisForBones ~= bonesKey or state.shoulderPoleAxisChoice == nil then
 		local rootDir = getBoneDirCS(mesh, RootBone, JointBone)
 		local sx, sy, sz = axisVectorsFromRot(mesh:GetBoneRotationByName(toBoneFName(RootBone), EBoneSpaces.ComponentSpace))
@@ -2918,7 +2964,11 @@ function Rig:getShoulderPoleAxis(mesh, RootBone, JointBone, EndBone, solverParam
 		state.shoulderPoleAxisChoice = chooseBestPoleAxis(sx, sy, sz, shoulderLong.axis, poleAxisRefCS)
 		state.shoulderPoleAxisForBones = bonesKey
 	end
-	return { pole = state.shoulderPoleAxisChoice }
+	-- result table reused per state (read-only for the callers)
+	if state.shoulderPoleAxisResult == nil or state.shoulderPoleAxisResult.pole ~= state.shoulderPoleAxisChoice then
+		state.shoulderPoleAxisResult = { pole = state.shoulderPoleAxisChoice }
+	end
+	return state.shoulderPoleAxisResult
 end
 Rig.getShoulderPoleAxis = uevrUtils.profiler:wrap("getShoulderPoleAxis", Rig.getShoulderPoleAxis)
 
@@ -2934,7 +2984,11 @@ function Rig:getJointPoleAxis(mesh, RootBone, JointBone, EndBone, solverParams, 
 		state.jointPoleAxisChoice = chooseBestPoleAxis(jx, jy, jz, jointLong.axis, poleAxisRefCS)
 		state.jointPoleAxisForBones = bonesKey
 	end
-	return { pole = state.jointPoleAxisChoice }
+	-- result table reused per state (read-only for the callers)
+	if state.jointPoleAxisResult == nil or state.jointPoleAxisResult.pole ~= state.jointPoleAxisChoice then
+		state.jointPoleAxisResult = { pole = state.jointPoleAxisChoice }
+	end
+	return state.jointPoleAxisResult
 end
 Rig.getJointPoleAxis = uevrUtils.profiler:wrap("getJointPoleAxis", Rig.getJointPoleAxis)
 
@@ -3264,7 +3318,7 @@ function Rig:twistForearm(meshList, lowerDirCS, lowerArmRotCS, finalHandCompRot,
 
 		local appliedTwistDeg = twistAngleDeg
 		if appliedTwistDeg ~= nil and twistMax ~= nil then
-			appliedTwistDeg = kismet_math_library:FClamp(appliedTwistDeg, -twistMax, twistMax)
+			appliedTwistDeg = clampf(appliedTwistDeg, -twistMax, twistMax)
 		end
 
 		-- state.lastForearmTwistDegApplied = appliedTwistDeg

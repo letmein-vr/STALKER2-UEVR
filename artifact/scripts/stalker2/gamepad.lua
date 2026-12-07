@@ -2,6 +2,15 @@ require("Config.CONFIG")
 local MotionControllerGestures = require("gestures.motioncontrollergestures")
 local gameState = require("stalker2.gamestate")  -- cached at module level (perf: avoids per-tick lookup)
 
+-- stalker2/physical_throw.lua: the game's LT while a throwable is held (nil = normal mapping)
+local function physicalThrowLT()
+    local fn = _G.physicalThrowWeakLT
+    if fn == nil then return nil end
+    local ok, v = pcall(fn)
+    if ok then return v end
+    return nil
+end
+
 -- XInputState class to manage controller state
 GamepadState = {
     -- State properties
@@ -34,7 +43,13 @@ function GamepadState:UpdateLH(state)
 	local rShoulder = self:isButtonPressed(XINPUT_GAMEPAD_RIGHT_SHOULDER)
 	local lShoulder = self:isButtonPressed(XINPUT_GAMEPAD_LEFT_SHOULDER)
     -- Left hand dominant: Left grip is ADS. When Interactive ADS is on, proximity alone determines ADS.
-    if Config.interactiveADS then
+    -- A grenade / bolt in hand (stalker2/physical_throw.lua): LT is the game's weak / underarm throw and comes only
+    -- from that module's injected grip press - no ADS mapping (Interactive ADS sent LT whenever the hand came near
+    -- the head, i.e. during every overarm wind-up).
+    local throwLT = physicalThrowLT()
+    if throwLT ~= nil then
+        self:setLeftTrigger(throwLT)
+    elseif Config.interactiveADS then
         -- Distance-only: grip not needed
         self:setLeftTrigger(_G.weaponNearHMD and 255 or 0)
     else
@@ -71,7 +86,11 @@ function GamepadState:UpdateRH(state)
     local LTrigger= state.Gamepad.bLeftTrigger
 	local rShoulder = self:isButtonPressed(XINPUT_GAMEPAD_RIGHT_SHOULDER)
     -- Right hand dominant: Right grip is ADS. When Interactive ADS is on, proximity alone determines ADS.
-    if Config.interactiveADS then
+    -- Throwable in hand: LT only from physical_throw's injected grip press (see UpdateLH).
+    local throwLT = physicalThrowLT()
+    if throwLT ~= nil then
+        self:setLeftTrigger(throwLT)
+    elseif Config.interactiveADS then
         -- Distance-only: grip not needed
         self:setLeftTrigger(_G.weaponNearHMD and 255 or 0)
     else

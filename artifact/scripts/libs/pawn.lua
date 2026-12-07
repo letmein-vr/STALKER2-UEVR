@@ -410,35 +410,35 @@ function M.hideForearmBones(val)
 end
 
 local function executeIsArmBonesHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_arms_bones_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_arms_bones_hidden", ...)
 end
 function M.registerIsArmBonesHiddenCallback(func)
 	uevrUtils.registerUEVRCallback("is_arms_bones_hidden", func)
 end
 
 local function executeIsForearmBonesHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_forearm_bones_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_forearm_bones_hidden", ...)
 end
 function M.registerIsForearmBonesHiddenCallback(func)
 	uevrUtils.registerUEVRCallback("is_forearm_bones_hidden", func)
 end
 
 local function executeIsPawnBodyHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_pawn_body_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_pawn_body_hidden", ...)
 end
 function M.registerIsPawnBodyHiddenCallback(func)
 	uevrUtils.registerUEVRCallback("is_pawn_body_hidden", func)
 end
 
 local function executeIsPawnArmsHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_pawn_arms_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_pawn_arms_hidden", ...)
 end
 function M.registerIsPawnArmsHiddenCallback(func)
 	uevrUtils.registerUEVRCallback("is_pawn_arms_hidden", func)
 end
 
 local function executeIsPawnAnimationArmsHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_pawn_animation_arms_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_pawn_animation_arms_hidden", ...)
 end
 function M.registerIsPawnAnimationArmsHiddenCallback(func)
 	uevrUtils.registerUEVRCallback("is_pawn_animation_arms_hidden", func)

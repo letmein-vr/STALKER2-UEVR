@@ -2358,7 +2358,7 @@ function M.registerIsDisabledCallback(func)
 end
 
 local function executeIsDisabledCallback(...)
-	local result, priority = uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_remap_disabled", table.unpack({...}))
+	local result, priority = uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_remap_disabled", ...)
 	return result
 end
 

@@ -177,22 +177,40 @@ end
 -- Uses two instant signals via UIManagerEx.OpenViews and pawn presence:
 --   1. OpenViews contains W_PauseMenuMainView_C  → pause menu
 --   2. No active player pawn                     → main menu / loading screen
-function GameStateManager:CheckMenuState()
+local function viewClassName(view)
+    return view:get_class():get_fname():to_string()
+end
+
+-- One walk of UIManagerEx.OpenViews per tick (2026-12-06): CheckMenuState and CheckInventoryPDAState each walked
+-- it (with a closure per view); both now read the flags this sets.
+function GameStateManager:ScanOpenViews()
     local uiMgr = self:GetUIManager()
-    local hasPauseMenu = false
+    local pause, inventory = false, false
     if uiMgr then
         local openViews = uiMgr.OpenViews
         if openViews then
             for _, view in ipairs(openViews) do
-                local ok, cls = pcall(function()
-                    return view:get_class():get_fname():to_string()
-                end)
-                if ok then
-                    if cls == "W_PauseMenuMainView_C" then hasPauseMenu = true end
+                local ok, cls = pcall(viewClassName, view)
+                if ok and cls then
+                    if cls == "W_PauseMenuMainView_C" then
+                        pause = true
+                    elseif cls == "W_Inventory_C"   -- Player backpack, storage box, stash
+                        or cls == "W_PDABookView_C" -- PDA / Journal
+                        or cls == "W_Trade_C" then  -- Trader menu
+                        inventory = true
+                    end
                 end
             end
         end
     end
+    self._uiManagerFound = uiMgr ~= nil
+    self._viewPauseMenu = pause
+    self._viewInventory = inventory
+end
+
+function GameStateManager:CheckMenuState()
+    self:ScanOpenViews()
+    local hasPauseMenu = self._viewPauseMenu == true
 
     -- 0. Engine pause flag (2026-09-21). Scan-free and independent of UIManagerEx: on the
     -- joeyhodge/AFW backend get_objects_by_class only sees ADOPTED objects, so GetUIManager()
@@ -265,25 +283,9 @@ function GameStateManager:CheckInventoryPDAState()
     -- Primary: UIManagerEx.OpenViews
     -- Covers: player backpack, storage box/stash (W_Inventory_C),
     --         PDA/Journal (W_PDABookView_C), Trader (W_Trade_C)
-    local uiMgr = self:GetUIManager()
-    if uiMgr then
-        local openViews = uiMgr.OpenViews
-        if openViews then
-            for _, view in ipairs(openViews) do
-                local ok, cls = pcall(function()
-                    return view:get_class():get_fname():to_string()
-                end)
-                if ok and cls then
-                    if cls == "W_Inventory_C"   -- Player backpack, storage box, stash
-                    or cls == "W_PDABookView_C" -- PDA / Journal
-                    or cls == "W_Trade_C" then  -- Trader menu
-                        self.isInventoryPDA = true
-                        return
-                    end
-                end
-            end
-        end
-        self.isInventoryPDA = false
+    -- (walked once this tick by ScanOpenViews from CheckMenuState, which Update() runs first)
+    if self._uiManagerFound then
+        self.isInventoryPDA = self._viewInventory == true
         return
     end
 
@@ -601,7 +603,40 @@ function GameStateManager:is_scope_active(pawn)
     return false
 end
 
+-- Per-frame memo for get_scope_mesh (2026-12-06). The same weapon tree was walked 3-4 times per tick (Entry
+-- GetWeaponCache, Base/basic.lua is_using_two_handed_w, Base/scope.lua, the conversation / guitar checks), each
+-- walk = AttachChildren reads + an FName string per child + DoesSocketExist calls. The answer is remembered for the
+-- current frame only: _frameSerial is bumped by this module's own pre-engine-tick callback, registered when Entry.lua
+-- first requires this file - before Base/basic.lua and Base/scope.lua register theirs - so every consumer of one
+-- frame shares one walk and no answer outlives its frame (unlike the rejected 150 ms TTL memo).
+GameStateManager._frameSerial = 0
+GameStateManager._scopeMemo = { frame = -1 }
+uevr.sdk.callbacks.on_pre_engine_tick(function()
+    GameStateManager._frameSerial = GameStateManager._frameSerial + 1
+end)
+
 function GameStateManager:get_scope_mesh(parent_mesh)
+    if not parent_mesh then return nil end
+    local memo = GameStateManager._scopeMemo
+    if memo.frame ~= GameStateManager._frameSerial then
+        memo = { frame = GameStateManager._frameSerial }
+        GameStateManager._scopeMemo = memo
+    end
+    local okAddr, key = pcall(parent_mesh.get_address, parent_mesh)
+    if okAddr and key ~= nil then
+        local cached = memo[key]
+        if cached ~= nil then
+            if cached == false then return nil end
+            return cached
+        end
+        local result = self:find_scope_mesh_uncached(parent_mesh)
+        memo[key] = result or false
+        return result
+    end
+    return self:find_scope_mesh_uncached(parent_mesh)
+end
+
+function GameStateManager:find_scope_mesh_uncached(parent_mesh)
     if not parent_mesh then return nil end
 
     local child_components = parent_mesh.AttachChildren

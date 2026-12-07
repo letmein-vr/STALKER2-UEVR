@@ -509,6 +509,21 @@ function Config:save()
 	end)
 end
 
+-- Deferred save (2026-12-06). save() dumps the whole settings.json (~570 KB) synchronously on the game thread - a
+-- visible hitch when it happens in gameplay (binoculars zoom, brightness release, pose capture, learning modules).
+-- Gameplay code calls requestSave(); the write happens in flushDeferredSave(), which Entry.lua calls when a menu /
+-- pause opens, on level change and on script reset. Explicit UI saves keep calling save() directly.
+function Config:requestSave()
+	self._dirty = true
+	self._deferredSave = true
+end
+
+function Config:flushDeferredSave()
+	if not self._deferredSave then return end
+	self._deferredSave = false
+	self:save()
+end
+
 Config:load()
 
 -- Migration: Force update threshold if it's the old default (75.0 or 80.0) which is too high

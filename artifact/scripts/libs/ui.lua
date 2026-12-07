@@ -519,7 +519,7 @@ function M.setRequireWidgetOpenState(value)
 end
 
 local function executeIsInMotionSicknessCausingSceneCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_in_motion_sickness_causing_scene", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_in_motion_sickness_causing_scene", ...)
 end
 
 function M.registerIsInMotionSicknessCausingSceneCallback(func)

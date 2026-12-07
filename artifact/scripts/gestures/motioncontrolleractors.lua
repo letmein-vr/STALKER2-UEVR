@@ -4,6 +4,21 @@ MotionControllerActors = {}
 
 -- Helper functions for finding objects
 
+-- K2_DestroyActor on an actor that is still alive (pcall: it can be mid-teardown after a script reset). Only a
+-- plain Actor - the class spawned below - so a recycled address that now holds something else is never touched.
+local function destroyIfAlive(actor)
+    if actor == nil then return end
+    pcall(function()
+        if UEVR_UObjectHook.exists(actor) and actor:get_class():get_fname():to_string() == "Actor"
+           and actor.K2_DestroyActor ~= nil then
+            actor:K2_DestroyActor()
+        end
+    end)
+end
+
+-- After a failed Init() (spawn / component failure) the next attempt waits this long instead of every tick.
+local INIT_RETRY_S = 2.0
+
 -- Initialize the module
 function MotionControllerActors:new()
     local instance = {}
@@ -63,6 +78,7 @@ end
 -- Reset all hand actors
 function MotionControllerActors:Reset()
     self.inited = false
+    self.retryAt = nil
 
     -- We are using pcall on this because for some reason the actors are not always valid
     -- even if exists returns true
@@ -104,6 +120,7 @@ end
 -- run on them. Update() respawns a fresh set in the new world on the next tick.
 function MotionControllerActors:Invalidate()
     self.inited = false
+    self.retryAt = nil
     self.left_hand_actor = nil
     self.right_hand_actor = nil
     self.hmd_actor = nil
@@ -123,26 +140,46 @@ function MotionControllerActors:Validate()
         return ok and exists
     end
 
+    -- (2026-12-06) Dropping a reference used to leave a still-live actor in the world: an actor whose component
+    -- died, and - because Init() respawns all three - the two healthy actors of a set that lost one. Both are
+    -- destroyed now (same world: Invalidate() covers level changes, where nothing may be touched).
     if self.left_hand_actor ~= nil and (not alive(self.left_hand_actor) or not alive(self.left_hand_component)) then
+        destroyIfAlive(self.left_hand_actor)
         self.left_hand_actor = nil
         self.left_hand_component = nil
     end
 
     if self.right_hand_actor ~= nil and (not alive(self.right_hand_actor) or not alive(self.right_hand_component)) then
+        destroyIfAlive(self.right_hand_actor)
         self.right_hand_actor = nil
         self.right_hand_component = nil
     end
 
     if self.hmd_actor ~= nil and (not alive(self.hmd_actor) or not alive(self.hmd_component)) then
+        destroyIfAlive(self.hmd_actor)
         self.hmd_actor = nil
         self.hmd_component = nil
     end
-    
+
     local needs_respawn = self.left_hand_actor == nil or self.right_hand_actor == nil or self.hmd_actor == nil
     if needs_respawn then
+        self:DestroySpawned()
         self.inited = false
     end
     return needs_respawn
+end
+
+-- Destroy whatever this set still holds and forget it (same world only).
+function MotionControllerActors:DestroySpawned()
+    destroyIfAlive(self.left_hand_actor)
+    destroyIfAlive(self.right_hand_actor)
+    destroyIfAlive(self.hmd_actor)
+    self.left_hand_actor = nil
+    self.right_hand_actor = nil
+    self.hmd_actor = nil
+    self.left_hand_component = nil
+    self.right_hand_component = nil
+    self.hmd_component = nil
 end
 
 -- Initialize hand actors
@@ -170,6 +207,9 @@ function MotionControllerActors:Init(engine)
 
     if not self.left_hand_actor or not self.right_hand_actor or not self.hmd_actor then
         print("Failed to spawn actors")
+        -- the ones that did spawn would leak (the next attempt spawns a fresh set): destroy them, retry later
+        self:DestroySpawned()
+        self.retryAt = os.clock() + INIT_RETRY_S
         self.inited = false
         return false
     end
@@ -181,9 +221,12 @@ function MotionControllerActors:Init(engine)
 
     if not self.left_hand_component or not self.right_hand_component or not self.hmd_component then
         print("Failed to add components")
+        self:DestroySpawned()
+        self.retryAt = os.clock() + INIT_RETRY_S
         self.inited = false
         return false
     end
+    self.retryAt = nil
 
     -- Set up motion sources
     self.left_hand_component.MotionSource = self.kismet_string_library:Conv_StringToName("Left")
@@ -209,7 +252,9 @@ end
 -- Update function to check and reinitialize if needed
 function MotionControllerActors:Update(engine)
     if not self.inited or self:Validate() then
-        self:Init(engine)
+        if self.retryAt == nil or os.clock() >= self.retryAt then
+            self:Init(engine)
+        end
     end
     self:EnsureHMDState()
 end

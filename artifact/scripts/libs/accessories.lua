@@ -196,11 +196,11 @@ local function checkMontageProximity(hand, accessoryParams, currentAttachment)
 end
 
 local function executeIsRightAccessoryCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityResult("active_right_accessory", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityResult("active_right_accessory", ...)
 end
 
 local function executeIsLeftAccessoryCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityResult("active_left_accessory", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityResult("active_left_accessory", ...)
 end
 
 -- If on_accessory_attach will parent a component that is currently an ancestor of the

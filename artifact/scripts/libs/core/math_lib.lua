@@ -90,6 +90,11 @@ function M.vectorCross(a, b, preferKismet)
 	local cx = ay * bz - az * by
 	local cy = az * bx - ax * bz
 	local cz = ax * by - ay * bx
+	-- Vector3d.new is the type MakeVector returned, without a UFunction call per result (these helpers run many
+	-- times per hand per tick in the IK solve). MakeVector stays the fallback where Vector3d is unavailable.
+	if Vector3d ~= nil then
+		return Vector3d.new(cx, cy, cz)
+	end
 	if kismet_math_library and kismet_math_library.MakeVector then
 		return kismet_math_library:MakeVector(cx, cy, cz)
 	end
@@ -164,6 +169,9 @@ function M.vectorRotate(vec, rot, preferKismet)
 	local vpy = vy + qw * ty + (qz * tx - qx * tz)
 	local vpz = vz + qw * tz + (qx * ty - qy * tx)
 
+	if Vector3d ~= nil then
+		return Vector3d.new(vpx, vpy, vpz) -- see vectorCross
+	end
 	if kismet_math_library and kismet_math_library.MakeVector then
 		return kismet_math_library:MakeVector(vpx, vpy, vpz)
 	end
@@ -187,6 +195,9 @@ function M.getForwardVector(rotator, preferKismet)
 	local fx = cp * cy
 	local fy = cp * sy
 	local fz = sp
+	if Vector3d ~= nil then
+		return Vector3d.new(fx, fy, fz) -- see vectorCross
+	end
 	if kismet_math_library and kismet_math_library.MakeVector then
 		return kismet_math_library:MakeVector(fx, fy, fz)
 	end
@@ -460,6 +471,9 @@ function M.vectorRotate_Quat(vec, quat, preferKismet)
 	local cy = qz * tx - qx * tz
 	local cz = qx * ty - qy * tx
 
+	if Vector3d ~= nil then
+		return Vector3d.new(vx + qw * tx + cx, vy + qw * ty + cy, vz + qw * tz + cz) -- see vectorCross
+	end
 	if kismet_math_library and kismet_math_library.MakeVector then
 		return kismet_math_library:MakeVector(vx + qw * tx + cx, vy + qw * ty + cy, vz + qw * tz + cz)
 	end

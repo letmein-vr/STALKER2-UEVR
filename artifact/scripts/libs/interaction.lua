@@ -629,14 +629,14 @@ function M.setMeshEnableHitTesting(val)
 end
 
 function M.setInteractionLocationOffset(...)
-	interactionLocationOffset = uevrUtils.vector(table.unpack({...}))
+	interactionLocationOffset = uevrUtils.vector(...)
     if interactionLocationOffset ~= nil then
         uevrUtils.set_component_relative_transform(widgetInteractionComponent, interactionLocationOffset, interactionRotationOffset)
     end
 end
 
 function M.setInteractionRotationOffset(...)
-	interactionRotationOffset = uevrUtils.rotator(table.unpack({...}))
+	interactionRotationOffset = uevrUtils.rotator(...)
     if interactionRotationOffset ~= nil then
         uevrUtils.set_component_relative_transform(widgetInteractionComponent, interactionLocationOffset, interactionRotationOffset)
     end

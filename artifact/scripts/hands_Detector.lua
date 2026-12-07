@@ -68,8 +68,9 @@ local function loadProfile(name)
             offset = {X = Config.detectorOffset.X, Y = Config.detectorOffset.Y, Z = Config.detectorOffset.Z},
             rotation = {Pitch = Config.detectorRotation.Pitch, Yaw = Config.detectorRotation.Yaw, Roll = Config.detectorRotation.Roll}
         }
-        Config:markDirty()
-        Config:save()
+        -- deferred (2026-12-06): first sight of a detector happens in gameplay; Entry.lua flushes it when a menu
+        -- opens / on level change, instead of a synchronous settings.json write now
+        if Config.requestSave then Config:requestSave() else Config:markDirty(); Config:save() end
     end
 end
 
@@ -201,6 +202,15 @@ _G.DetectorSystem = {
     end
 }
 -- End Interface
+
+-- Level / save load (2026-12-06): the detector component belongs to the old world. Forget it before anything can
+-- read it again (exists() has passed for freed objects on this game); the 0.2 s search finds the new one.
+uevrUtils.registerPreLevelChangeCallback(function(level)
+    currentDetector = nil
+    currentDetectorName = nil
+    gameState.isDetectorEquipped = false
+    lastCheckTime = 0
+end)
 
 uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
     lastCheckTime = lastCheckTime + delta

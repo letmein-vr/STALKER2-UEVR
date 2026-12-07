@@ -682,7 +682,7 @@ function M.isDisabled()
 end
 
 local function executeIsDisabledCallback(...)
-	local result, priority = uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_input_disabled", table.unpack({...}))
+	local result, priority = uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_input_disabled", ...)
 	return result
 end
 
@@ -928,6 +928,14 @@ getEyeOffsetDelta = uevrUtils.profiler:wrap("getEyeOffsetDelta", getEyeOffsetDel
 
 local function getPawnRotationMode()
 	return pawnRotationModeOverride ~= nil and pawnRotationModeOverride or getParameter("pawnRotationMode")
+end
+
+-- The pawn rotation mode actually driving the body this tick: the override or the saved setting, NONE while this
+-- module is disabled (it then leaves the body alone). libs/ik.lua's rig tick reads it to lock the rig mesh yaw to
+-- the HMD in the controller-driven modes; it called this before it existed, so that lock never engaged.
+function M.getEffectivePawnRotationMode()
+	if isDisabled then return M.PawnRotationMode.NONE end
+	return getPawnRotationMode()
 end
 
 local function getBodyRotationSmoothingDelta(delta)

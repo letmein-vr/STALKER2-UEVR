@@ -384,12 +384,16 @@ end
 -- ---------------------------------------------------------------------------------------
 local wantActive = false
 local copy = { targets = nil, snapshots = nil, active = false }
-local boneLists = {} -- [source mesh address] = { names }
+local boneLists = {} -- [source mesh address] = { names, fnames }
 
+-- names, and their FNames resolved once (copyOnto runs every frame for every finger bone)
 local function sourceBones(arms)
     local key = arms:get_address()
     if boneLists[key] == nil then
-        boneLists[key] = animation.getDescendantBones(arms, HAND_BONE, false) or {}
+        local names = animation.getDescendantBones(arms, HAND_BONE, false) or {}
+        local fnameList = {}
+        for i, name in ipairs(names) do fnameList[i] = fname(name) end
+        boneLists[key] = { names = names, fnames = fnameList }
     end
     return boneLists[key]
 end
@@ -408,11 +412,16 @@ local function copyTargets()
     return list
 end
 
-local function sameTargets(a, b)
-    if a == nil or b == nil or #a ~= #b then return false end
-    for i = 1, #a do
-        local ok, same = pcall(function() return a[i]:get_address() == b[i]:get_address() end)
-        if not ok or not same then return false end
+local function addressOf(obj)
+    local ok, addr = pcall(obj.get_address, obj)
+    return ok and addr or nil
+end
+
+-- addrs: the addresses of the targets the copy was set up on
+local function sameTargets(addrs, b)
+    if addrs == nil or b == nil or #addrs ~= #b then return false end
+    for i = 1, #b do
+        if addressOf(b[i]) ~= addrs[i] then return false end
     end
     return true
 end
@@ -446,14 +455,14 @@ local function restore()
     if not ok then log("finger restore: " .. tostring(err)) end
 end
 
-local function copyOnto(arms, target, names)
+local function copyOnto(arms, target, fnames)
     local rootF = fname(HAND_BONE)
     local srcRoot = arms:GetSocketTransform(rootF, RTS_COMPONENT)
     local dstRoot = target:GetBoneTransformByName(rootF, BONE_SPACE_COMPONENT)
     if srcRoot == nil or dstRoot == nil then return end
     local srcToDst = kismet_math_library:ComposeTransforms(kismet_math_library:InvertTransform(srcRoot), dstRoot)
-    for _, name in ipairs(names) do
-        local f = fname(name)
+    for i = 1, #fnames do
+        local f = fnames[i]
         local t = arms:GetSocketTransform(f, RTS_COMPONENT)
         if t ~= nil then
             target:SetBoneTransformByName(f, kismet_math_library:ComposeTransforms(t, srcToDst), BONE_SPACE_COMPONENT)
@@ -481,15 +490,18 @@ uevr.sdk.callbacks.on_post_engine_tick(function(engine, delta)
         if arms == nil then return end
         local targets = copyTargets()
         if #targets == 0 then return end
-        if copy.active and not sameTargets(copy.targets, targets) then restore() end -- mode switch / rebuilt hands
-        local names = sourceBones(arms)
-        if #names == 0 then return end
+        if copy.active and not sameTargets(copy.addrs, targets) then restore() end -- mode switch / rebuilt hands
+        local bones = sourceBones(arms)
+        if #bones.names == 0 then return end
         if not copy.active then
-            local snaps = {}
-            for i, target in ipairs(targets) do snaps[i] = snapshot(target, names) end
-            copy = { targets = targets, snapshots = snaps, active = true }
+            local snaps, addrs = {}, {}
+            for i, target in ipairs(targets) do
+                snaps[i] = snapshot(target, bones.names)
+                addrs[i] = addressOf(target)
+            end
+            copy = { targets = targets, addrs = addrs, snapshots = snaps, active = true }
         end
-        for _, target in ipairs(targets) do copyOnto(arms, target, names) end
+        for _, target in ipairs(targets) do copyOnto(arms, target, bones.fnames) end
     end)
     if not ok then
         log("finger copy: " .. tostring(err))

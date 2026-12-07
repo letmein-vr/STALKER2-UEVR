@@ -189,6 +189,12 @@ local function applyHandsMode()
 		print("[HandsMode] IK Arms")
 	else
 		installArmsRouter()
+		-- IK -> Hands: IK held VR_AimMethod at 0 and nothing in Hands mode re-asserted 1 until the next menu exit /
+		-- level load / throwable change (2026-12-07: aim stayed Game until a menu round trip). Reuse Entry's
+		-- post-menu window (15 ticks of aimMethodFor("1", "0"), yields to climbing). In a menu the menu exit does it.
+		if not gameState.inMenu and not gameState.isInventoryPDA then
+			_G.menuExitEnforceTicks = 15
+		end
 		ik.setAutoCreateArms(false)
 		if ik.exists() then ik.destroyAll() end
 		hands.setAutoCreateHands(true)

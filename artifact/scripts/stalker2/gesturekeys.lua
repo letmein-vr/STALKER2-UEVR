@@ -59,6 +59,12 @@ local function suppressAnalogFor(seconds)
     if untilT > suppressAnalogUntil then suppressAnalogUntil = untilT end
 end
 
+-- True while the quiet window runs: the sticks/triggers on the pad are zeroed by us, not by the player
+-- (stalker2/physical_throw.lua must not take a zeroed trigger for a throw release).
+function M.isAnalogSuppressed()
+    return suppressAnalogUntil ~= 0 and os.clock() < suppressAnalogUntil
+end
+
 -- Called from Entry.lua's on_xinput_get_state (gameplay only).
 function M.applyAnalogSuppression(state)
     if suppressAnalogUntil == 0 then return end

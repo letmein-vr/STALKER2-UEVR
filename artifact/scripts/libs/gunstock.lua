@@ -47,7 +47,7 @@ end
 -- end
 
 local function executeTransformChange(...)
-	uevrUtils.executeUEVRCallbacks("gunstock_transform_change", table.unpack({...}))
+	uevrUtils.executeUEVRCallbacks("gunstock_transform_change", ...)
 end
 
 

@@ -667,7 +667,8 @@ function M.update(ctx)
             if not armed then
                 if x >= L.rest - HOME_CM then armed = true end
             elseif x < L.rest - SHOT_CM then
-                state, d, grabStart, fullBack, armed, ejected = "needPump", 0, nil, false, false, false                if L.eject == nil and cur.shellPart ~= nil then ejectLearn = { since = now } end
+                state, d, grabStart, fullBack, armed, ejected = "needPump", 0, nil, false, false, false
+                if L.eject == nil and cur.shellPart ~= nil then ejectLearn = { since = now } end
             end
         end
     end

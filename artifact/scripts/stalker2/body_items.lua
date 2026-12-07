@@ -190,6 +190,15 @@ local function forget()
     items = {}
 end
 
+-- Asset paths compare without case: the engine resolves them case-insensitively, and guessPath() builds the
+-- sidearm path in lower case while get_full_name() returns the real spelling (pt/Kora/SK_kora). A case-sensitive
+-- compare rebuilt the Kora copy + all its parts on every tick for a whole session (player log 2026-12-06: 16
+-- components per tick for 3 hours).
+local function samePath(a, b)
+    if a == nil or b == nil then return a == b end
+    return a == b or string.lower(a) == string.lower(b)
+end
+
 local function alive(obj)
     if obj == nil then return false end
     local ok, r = pcall(function() return obj:get_full_name() ~= nil end)
@@ -218,7 +227,20 @@ end
 
 -- T_inv_w_udp_body    -> SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp
 -- T_dev_detector_echo -> SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/items/detector_echo/SK_detector_echo.SK_detector_echo
+local guessCache = {} -- [key .. "|" .. icon] = guessed path, or false (no guess) - pure string work, cached per pair
+local guessPathUncached
 local function guessPath(key, icon)
+    if type(icon) ~= "string" then return nil end
+    local cacheKey = key .. "|" .. icon
+    local cached = guessCache[cacheKey]
+    if cached == nil then
+        cached = guessPathUncached(key, icon) or false
+        guessCache[cacheKey] = cached
+    end
+    return cached or nil
+end
+
+guessPathUncached = function(key, icon)
     if key == "sidearm" then
         local id = sidearmIconId(icon)
         if id == nil then return nil end
@@ -390,7 +412,7 @@ local function remember(key, meshAsset, component)
         if os.clock() - inventoryClosedAt < PAIR_AFTER_INVENTORY_S then return end
         local guess = guessPath(key, s.icon)
         if guess ~= nil and loadAsset(guess) ~= nil then
-            if guess ~= path then
+            if not samePath(guess, path) then
                 -- the icon stands for another item: the slot changed without the inventory being read (trader, loot)
                 log(key .. ": icon " .. s.icon .. " is out of date (holding " .. path .. ")")
                 s.icon = nil
@@ -571,6 +593,7 @@ local function createParts(pawn, component, path)
     if staticComponentClass == nil then staticComponentClass = uevrUtils.get_class("Class /Script/Engine.StaticMeshComponent") end
     local skipped, failed = 0, 0
     for _, part in ipairs(parts) do
+        local child = nil
         local ok, err = pcall(function()
             -- The loose round and its ejected case (SM_wpn_udp_SM_bullet / _bullet_shell on jnt_bullet /
             -- jnt_bullet_shell) only make sense under the weapon's animation: in the copy's reference pose they
@@ -582,7 +605,7 @@ local function createParts(pawn, component, path)
             end
             local mesh = loadAsset(part.mesh, true)
             if mesh == nil then failed = failed + 1 return end
-            local child = uevr.api:add_component_by_class(pawn, staticComponentClass)
+            child = uevr.api:add_component_by_class(pawn, staticComponentClass)
             child:SetStaticMesh(mesh)
             for j, name in ipairs(part.materials or {}) do
                 if type(name) == "string" and name ~= "" then
@@ -602,6 +625,10 @@ local function createParts(pawn, component, path)
         if not ok then
             failed = failed + 1
             log("part " .. tostring(part.mesh) .. " failed: " .. tostring(err))
+            -- a half-built part never reaches `created`, so destroyItem would never remove it
+            if child ~= nil then
+                pcall(function() child:K2_DestroyComponent(child) end)
+            end
         end
     end
     if failed > 0 then log(tostring(failed) .. " part(s) of " .. path .. " could not be built") end
@@ -663,6 +690,10 @@ local function createItem(pawn, key, asset)
         component:K2_AttachToComponent(anchor, uevrUtils.fname_from_string("None"), 0, 0, 0, false)
     end)
     if not ok or component == nil then
+        -- the component may exist but be half set up: never leave it on the pawn
+        if component ~= nil then
+            pcall(function() component:K2_DestroyComponent(component) end)
+        end
         status[key] = "could not create the mesh: " .. tostring(err)
         log(key .. ": " .. status[key])
         return nil
@@ -703,14 +734,32 @@ local function place(key, zoneKey, item)
     local zone = set[zoneKey]
     if zone == nil then return end
     local s = placementCfg(key, item.placementType)
-    local c = item.component
-    c:K2_SetRelativeLocationAndRotation(
-        uevrUtils.vector((zone.minX + zone.maxX) / 2 + (s.location[1] or 0), (zone.minY + zone.maxY) / 2 + (s.location[2] or 0),
-            (zone.minZ + zone.maxZ) / 2 + (s.location[3] or 0)),
-        uevrUtils.rotator(s.rotation[1] or 0, s.rotation[2] or 0, s.rotation[3] or 0), false, reusable_hit_result, false)
-    if c.RelativeScale3D.X ~= s.scale then
-        c:SetRelativeScale3D(uevrUtils.vector(s.scale, s.scale, s.scale))
+    local lx = (zone.minX + zone.maxX) / 2 + (s.location[1] or 0)
+    local ly = (zone.minY + zone.maxY) / 2 + (s.location[2] or 0)
+    local lz = (zone.minZ + zone.maxZ) / 2 + (s.location[3] or 0)
+    local rp, ry, rr = s.rotation[1] or 0, s.rotation[2] or 0, s.rotation[3] or 0
+    local scale = s.scale
+    -- Placed once per change (zone set, slider offsets, placement type): the anchor carries the item from there, so
+    -- re-writing the same relative transform every tick only cost bridge calls.
+    local p = item.placed
+    if p ~= nil and p[1] == lx and p[2] == ly and p[3] == lz and p[4] == rp and p[5] == ry and p[6] == rr and p[7] == scale then
+        return
     end
+    local c = item.component
+    c:K2_SetRelativeLocationAndRotation(uevrUtils.vector(lx, ly, lz, true), uevrUtils.rotator(rp, ry, rr),
+        false, reusable_hit_result, false)
+    c:SetRelativeScale3D(uevrUtils.vector(scale, scale, scale, true))
+    item.placed = { lx, ly, lz, rp, ry, rr, scale }
+end
+
+-- Dev-panel status text, rebuilt only when what it says changes
+local statusParts = {} -- [slotKey] = { show, name, suffix, text }
+local function setStatus(key, show, name, suffix)
+    local last = statusParts[key]
+    if last ~= nil and last[1] == show and last[2] == name and last[3] == suffix and status[key] == last[4] then return end
+    local text = (show and "showing " or "in hand: ") .. tostring(name) .. (suffix or "")
+    statusParts[key] = { show, name, suffix, text }
+    status[key] = text
 end
 
 local function hideAll()
@@ -731,17 +780,25 @@ local lastShownState = {}
 local levelChangedAt = os.clock()
 local LEVEL_SETTLE_S = 10.0
 
+-- Gameplay-time saves go through Config:requestSave() (marked dirty, written on the next menu / level change) when
+-- CONFIG.lua has it; the old immediate write otherwise.
 local function saveIfDirty()
     if not configDirty then return end
     configDirty = false
     pcall(function()
-        Config:markDirty()
-        Config:save()
+        if Config.requestSave then
+            Config:requestSave()
+        else
+            Config:markDirty()
+            Config:save()
+        end
     end)
 end
 
 -- An external slot: its provider says what to show and builds it; placed, FOV-fixed and hidden here like the rest.
 local externalRetryAt = {} -- [slotKey] = os.clock() before which a failed build is not retried
+local externalBuiltAt = {} -- [slotKey] = os.clock() of the last build attempt (rebuild rate limit)
+local lastLearnedBuild = {} -- [slotKey] = { path = lower-case path, at = os.clock() } of the last learned-slot build
 local function updateExternal(pawn, slot)
     local key = slot.key
     local item = items[key]
@@ -758,13 +815,24 @@ local function updateExternal(pawn, slot)
         status[key] = note or "hidden"
         return
     end
+    local now = os.clock()
     if item ~= nil and item.signature ~= source.signature then
+        -- a changed signature rebuilds at most once per REBUILD_COOLDOWN_S: until then the old item stays
+        if now - (externalBuiltAt[key] or 0) < REBUILD_COOLDOWN_S then
+            item.placementType = source.type
+            currentType[key] = source.type
+            place(key, slot.zone, item)
+            setShown(item, source.hidden ~= true)
+            return
+        end
         destroyItem(key)
         item = nil
     end
     if item == nil then
-        local now = os.clock()
         if (externalRetryAt[key] or 0) > now then return end
+        -- one (re)build per slot per REBUILD_COOLDOWN_S, also when the provider flips between nothing and a source
+        if now - (externalBuiltAt[key] or 0) < REBUILD_COOLDOWN_S then return end
+        externalBuiltAt[key] = now
         local ok, component, parts = pcall(source.build, pawn)
         if ok and component ~= nil then
             ok = pcall(function()
@@ -791,8 +859,7 @@ local function updateExternal(pawn, slot)
     fixFOV(item)
     local show = source.hidden ~= true
     setShown(item, show)
-    status[key] = (show and "showing " or "in hand: ") .. tostring(source.label or source.signature)
-        .. (source.type and (" (" .. source.type .. ")") or "")
+    setStatus(key, show, source.label or source.signature, source.type and (" (" .. source.type .. ")") or nil)
 end
 
 -- A slot whose item is learned from the hands / the inventory screen.
@@ -808,11 +875,18 @@ local function updateLearned(pawn, slot)
         status[key] = note or (path ~= nil and ("could not load " .. path) or "hidden")
         return
     end
-    if item ~= nil and item.path ~= path then
+    if item ~= nil and not samePath(item.path, path) then
         destroyItem(key)
         item = nil
     end
     if item == nil then
+        -- Backstop against any rebuild that never converges: the same path is built at most once per
+        -- REBUILD_COOLDOWN_S (a different path - the slot really changed - builds at once).
+        local now = os.clock()
+        local last = lastLearnedBuild[key]
+        local lowerPath = string.lower(path)
+        if last ~= nil and last.path == lowerPath and now - last.at < REBUILD_COOLDOWN_S then return end
+        lastLearnedBuild[key] = { path = lowerPath, at = now }
         local asset = loadAsset(path, true)
         if asset ~= nil then item = createItem(pawn, key, asset) end
     end
@@ -821,11 +895,17 @@ local function updateLearned(pawn, slot)
     fixFOV(item)
     local show = not inHand[key]
     setShown(item, show)
-    local shortName = string.match(path, "%.([^%.]+)$") or path
-    status[key] = (show and "showing " or "in hand: ") .. shortName
+    if item.shortName == nil then item.shortName = string.match(path, "%.([^%.]+)$") or path end
+    local shortName = item.shortName
     if (key == "sidearm" or key == "grenade" or key == "bolt") and item.partsWanted == 0 and item.rigOnly then
         -- a weapon rig draws nothing by itself
-        status[key] = shortName .. ": parts not known yet - hold it for a few seconds once"
+        if statusParts[key] ~= nil then statusParts[key] = nil end
+        if status[key] ~= item.rigOnlyNote then
+            item.rigOnlyNote = shortName .. ": parts not known yet - hold it for a few seconds once"
+            status[key] = item.rigOnlyNote
+        end
+    else
+        setStatus(key, show, shortName, nil)
     end
     if lastShownState[key] ~= show then
         lastShownState[key] = show
@@ -907,6 +987,7 @@ function M.update()
     end
 end
 
+local lastAnchorWrite = {} -- anchor + HMD pose of the last anchor write
 -- The anchor follows the head here: the gesture layer's HMD proxy is written by UObjectHook in the stereo pass and
 -- only holds the current frame's pose afterwards.
 uevrUtils.registerPostCalculateStereoViewCallback(function(device, view_index)
@@ -935,7 +1016,12 @@ uevrUtils.registerPostCalculateStereoViewCallback(function(device, view_index)
         local loc = motionControllerActors:GetLocationByIndex(0)
         local rot = motionControllerActors:GetRotationByIndex(0)
         if loc == nil or rot == nil then return end
-        anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.x, loc.y, loc.z), uevrUtils.rotator(0, rot.y, 0), false, reusable_hit_result, false)
+        -- the second eye's pass sees the same HMD pose: write once per pose (not view_index == 0, which an alternating-eye
+        -- render mode only runs every other frame)
+        local w = lastAnchorWrite
+        if w.anchor == anchor and w.x == loc.x and w.y == loc.y and w.z == loc.z and w.yaw == rot.y then return end
+        anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.x, loc.y, loc.z, true), uevrUtils.rotator(0, rot.y, 0), false, reusable_hit_result, false)
+        w.anchor, w.x, w.y, w.z, w.yaw = anchor, loc.x, loc.y, loc.z, rot.y
     end)
 end)
 

@@ -456,7 +456,6 @@ local handInHipZone  = false
 
 -- Reload anim state
 local tacticalReloadTriggerTime = 0
-local reloadCooldownEndTime     = 0
 local interceptedCharMontage    = nil
 -- One-tick deferred resets: after INSERT runs meshes at 1000x, next tick resets rates to 1.0.
 -- These are FLAGS, not object handles: the char mesh / weapon mesh they act on are
@@ -502,6 +501,12 @@ local forceNativeReloadTicks    = 0
 -- before the engine has seen it at all.
 local FORCE_RELOAD_MAX_HOLD     = 0.12  -- seconds; well under any long-press threshold
 local forceNativeReloadDeadline = 0
+-- A spoofed reload the game ignores (full mag, no reserve ammo) never reaches tryInterceptReload, which left
+-- spoofingTacticalReload / tubeFedSpoofPending set: the NEXT native reload (ran dry) was then taken for the spoof -
+-- empty mag put in the left hand with fire + grip suppressed, or a shell spawned in the hand. The flags now expire
+-- SPOOF_EXPIRE_S after the last injected X poll.
+local SPOOF_EXPIRE_S            = 0.6
+local spoofAt                   = 0   -- os.clock() of the spoof request / its last delivered X
 -- Master switch (Config.enableManualReload, pushed in via M.setEnabled). When false the
 -- whole FSM is inert: native reloads are never intercepted/paused, so Entry.lua's legacy
 -- path (support hand attached to the weapon's jnt_l_hand socket, following the montage)
@@ -949,28 +954,40 @@ local function dropPreviewMag()
     previewPawnAddr = nil
 end
 
+-- Components this module created, with the level generation and pawn they were made in. destroyProxy destroys
+-- those by reference (UEVR_UObjectHook.exists can read false for mod-created components, and the old isAlive gate
+-- then leaked a visible mag on the hand), but only while the level and the pawn are still the ones they were made
+-- in - a handle from before a level change is never touched (M.onLevelChange bumps proxyGen).
+local proxyGen = 0
+local ownProxies = setmetatable({}, { __mode = "k" }) -- [component] = { gen, pawn address }
+
+local function markOwn(comp, pawn)
+    if comp ~= nil then ownProxies[comp] = { gen = proxyGen, pawn = objAddr(pawn) } end
+end
+
+local function canDestroy(comp)
+    if comp == nil then return false end
+    local own = ownProxies[comp]
+    if own == nil then return isAlive(comp) end -- not made here: the old liveness gate
+    if own.gen ~= proxyGen then return false end
+    local current = uevr.api:get_local_pawn(0)
+    return current ~= nil and objAddr(current) == own.pawn
+end
+
+local function destroyComponent(comp)
+    if not canDestroy(comp) then return end
+    ownProxies[comp] = nil
+    pcall(function() comp:SetHiddenInGame(true) end)
+    pcall(function() comp:K2_DestroyComponent(comp) end)
+end
+
 local function destroyProxy(proxy, pawn)
-    if isAlive(proxy) then
-        local children = aggregateChildren[proxy]
-        if children then
-            for _, child in ipairs(children) do
-                if child and isAlive(child) then
-                    pcall(function()
-                        child:SetHiddenInGame(true)
-                        if child.K2_DestroyComponent then
-                            child:K2_DestroyComponent(child)
-                        end
-                    end)
-                end
-            end
-        end
-        aggregateChildren[proxy] = nil
-        pcall(function() proxy:SetHiddenInGame(true) end)
-        pcall(function()
-            if proxy.K2_DestroyComponent ~= nil then
-                proxy:K2_DestroyComponent(proxy)
-            end
-        end)
+    if proxy == nil then return nil end
+    local children = aggregateChildren[proxy]
+    aggregateChildren[proxy] = nil
+    if canDestroy(proxy) then
+        for _, child in ipairs(children or {}) do destroyComponent(child) end
+        destroyComponent(proxy)
     end
     return nil
 end
@@ -1006,8 +1023,15 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
     end)
     if not ok or not isAlive(proxy) then
         print("[Reload] ERROR: add_component_by_class failed")
+        -- created this instant on the live pawn, so destroying it by reference is safe; returning without it
+        -- left one orphan on the pawn per attempt (the pouch retries once per second)
+        if proxy ~= nil then
+            local c = proxy
+            pcall(function() c:K2_DestroyComponent(c) end)
+        end
         return nil
     end
+    markOwn(proxy, pawn)
     if not profile.cachedMeshAsset then
         profile.cachedMeshAsset = pickMagAsset(weaponMesh, profile, false)
         if profile.cachedMeshAsset then
@@ -1046,8 +1070,11 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
             end)
         end
         if profile.cachedMeshAsset then
-            pcall(function() proxy:SetStaticMesh(profile.cachedMeshAsset) end)
-            
+            -- The speedloader picked by name (SM_loader), not "first live Rhino child": that list also holds the
+            -- bullets and the drum lock, in AttachChildren order. Same mesh as before whenever the loader came first.
+            local loaderMesh = profile.cachedLoaderAsset or profile.cachedMeshAsset
+            pcall(function() proxy:SetStaticMesh(loaderMesh) end)
+
             local childProxies = {}
             
             -- Spawn 6 bullet proxies in a parametric circle
@@ -1058,8 +1085,10 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
                 local angleOffset = 0.5 -- Rotational phase offset for the ring
                 
                 for i = 1, 6 do
-                    pcall(function()
-                        local bp = uevr.api:add_component_by_class(pawn, smClass)
+                    local bp = nil
+                    local bulletOk = pcall(function()
+                        bp = uevr.api:add_component_by_class(pawn, smClass)
+                        markOwn(bp, pawn)
                         bp:SetStaticMesh(profile.cachedBulletAsset)
                         bp:SetCollisionEnabled(0)
                         bp:SetHiddenInGame(false)
@@ -1076,6 +1105,12 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
                         bp.RelativeLocation.Z = radius * math.sin(angle)
                         table.insert(childProxies, bp)
                     end)
+                    -- a bullet that failed half way never reaches childProxies, so destroyProxy would never
+                    -- remove it: destroy it now
+                    if not bulletOk and bp ~= nil then
+                        local c = bp
+                        pcall(function() c:K2_DestroyComponent(c) end)
+                    end
                 end
             end
             aggregateChildren[proxy] = childProxies
@@ -1326,6 +1361,32 @@ function M.onLevelChange()
         activeProfile.cachedLoaderAsset = nil
     end
     interceptedCharMontage = nil
+    -- The reload itself is over too. A load can bring back the same weapon name on a component at the same address,
+    -- so no equip edge (M.init) follows; a reload left mid-way (DROPPED, AWAIT_RACK, a parked tube) then kept the new
+    -- weapon paused every tick, the trigger blocked and the left hand locked. Every handle is FORGOTTEN, never
+    -- touched (old-world components; proxyGen also keeps destroyProxy off any that are still referenced).
+    proxyGen = proxyGen + 1
+    ejectProxy, droppingProxy, heldProxy, shellProxy = nil, nil, nil, nil
+    insertGlide, awaitClose, grabGlide = nil, nil, nil
+    aggregateChildren = {}
+    magMeshes = {}
+    magMeshesCurrentlyHidden = false
+    cachedWeaponMeshAddr = nil
+    currentState = STATE_IDLE
+    tubeFedReloadParked = false
+    tubeFedSpoofPending = false
+    spoofingTacticalReload = false
+    forceNativeReloadTicks = 0
+    forceNativeReloadDeadline = 0
+    xLatchedForSlideRelease = false
+    animJumpActive = false
+    animJumpElapsed = 0.0
+    charAnimFastForwardArmed = false
+    charAnimResetArmed = false
+    weaponAnimResetArmed = false
+    dropVelocity = 0
+    dropProxyReady = false
+    reloadWasEmpty = false
 end
 
 function M.isActive()
@@ -1735,6 +1796,12 @@ end
 -- enters STATE_DROPPING_EMPTY.
 function M.tryInterceptReload(charMontage, montageName)
     if not enabled then return end
+    -- same expiry as on_xinput_get_state, in case no poll ran since (a spoof older than that is not this reload)
+    if forceNativeReloadTicks == 0 and (spoofingTacticalReload or tubeFedSpoofPending)
+       and os.clock() - spoofAt > SPOOF_EXPIRE_S then
+        spoofingTacticalReload = false
+        tubeFedSpoofPending = false
+    end
 
     -- Suppress the callback fired by our own Montage_Play (tactical insert path).
     if (os.clock() - tacticalReloadTriggerTime) < 0.5 then
@@ -1946,7 +2013,13 @@ function M.on_xinput_get_state(state)
             state.Gamepad.wButtons = state.Gamepad.wButtons | 0x4000 -- XINPUT_GAMEPAD_X
             forceNativeReloadTicks = forceNativeReloadTicks - 1
             if forceNativeReloadTicks == 0 then forceNativeReloadDeadline = 0 end
+            spoofAt = now
         end
+    elseif (spoofingTacticalReload or tubeFedSpoofPending) and os.clock() - spoofAt > SPOOF_EXPIRE_S then
+        -- the game never started the reload we asked for
+        spoofingTacticalReload = false
+        tubeFedSpoofPending = false
+        diag("spoofed reload not started by the game - spoof flags expired")
     end
 
     local gripDown    = (buttons & GRIP_BUTTON) ~= 0
@@ -2012,7 +2085,8 @@ function M.on_xinput_get_state(state)
     -- STATE_SHELL_HOLD: suppress grip + trigger every frame.
     -- Grip release handled in on_pre_engine_tick (needs distance check to the tube socket).
     if currentState == STATE_SHELL_HOLD then
-        state.Gamepad.wButtons      = buttons & ~GRIP_BUTTON
+        -- the live word, not the `buttons` snapshot: that one predates the spoofed-X injection above
+        state.Gamepad.wButtons      = state.Gamepad.wButtons & ~GRIP_BUTTON
         state.Gamepad.bRightTrigger = 0
         return
     end
@@ -2062,6 +2136,7 @@ function M.on_xinput_get_state(state)
             if startGripped then
                 tubeFedSpoofPending    = true
                 forceNativeReloadTicks = 3
+                spoofAt                = os.clock()
                 print("[Reload][" .. activeProfile.id .. "] Left grip start gesture -> spoofing native reload to park montages.")
                 state.Gamepad.wButtons      = state.Gamepad.wButtons & ~GRIP_BUTTON
                 state.Gamepad.bRightTrigger = 0
@@ -2077,6 +2152,7 @@ function M.on_xinput_get_state(state)
         if activeProfile then
             spoofingTacticalReload = true
             forceNativeReloadTicks = 3
+            spoofAt                = os.clock()
             state.Gamepad.wButtons      = state.Gamepad.wButtons & ~GRIP_BUTTON
             state.Gamepad.bRightTrigger = 0
             print("[Reload][" .. activeProfile.id .. "] Left grip + mag overlap -> Triggering spoofed native reload.")
@@ -2196,6 +2272,10 @@ local function completeBoxMagInsert(pawn, weaponMesh, p)
     setMagMeshesHidden(magMeshes, false, weaponMesh)
     magMeshesCurrentlyHidden = false
     magMeshes = {}
+
+    -- The state goes IDLE below whatever happens, so the weapon is never left paused (the early returns in the
+    -- block below used to skip its un-pause).
+    if weaponMesh ~= nil then pcall(function() weaponMesh.bPauseAnims = false end) end
 
     pcall(function()
         local charMesh = pawn.Mesh
@@ -2322,7 +2402,6 @@ local function completeBoxMagInsert(pawn, weaponMesh, p)
     end)
 
     activeProfile         = activeProfile  -- keep alive for back-to-back reloads
-    reloadCooldownEndTime = os.clock() + 1.0
     currentState          = STATE_IDLE
     print("[Reload][" .. p.id .. "] Mag inserted! Reload complete.")
 end
@@ -2692,19 +2771,27 @@ local function addExtraShells(pawn, firstShell, p)
     local smClass = getSmClass()
     if not smClass then return childProxies end
     for i = 2, p.shellsPerGrab do
-        pcall(function()
-            local bp = uevr.api:add_component_by_class(pawn, smClass)
-            if isAlive(bp) then
-                bp:SetStaticMesh(p.cachedMeshAsset)
-                bp:SetCollisionEnabled(0)
-                bp:SetHiddenInGame(false)
-                applyForegroundFOV(bp)
-                -- no weld: the shells have no collision (same as the Rhino bullets, crash 2026-10-18)
-                bp:K2_AttachToComponent(firstShell, uevrUtils.fname_from_string("None"), 2, 2, 2, false)
-                bp.RelativeLocation.Y = (i - 1) * SHELL_GRAB_SPACING
-                table.insert(childProxies, bp)
-            end
+        local bp = nil
+        local ok = pcall(function()
+            bp = uevr.api:add_component_by_class(pawn, smClass)
+            if bp == nil then return end
+            markOwn(bp, pawn)
+            bp:SetStaticMesh(p.cachedMeshAsset)
+            bp:SetCollisionEnabled(0)
+            bp:SetHiddenInGame(false)
+            applyForegroundFOV(bp)
+            -- no weld: the shells have no collision (same as the Rhino bullets, crash 2026-10-18)
+            bp:K2_AttachToComponent(firstShell, uevrUtils.fname_from_string("None"), 2, 2, 2, false)
+            bp.RelativeLocation.Y = (i - 1) * SHELL_GRAB_SPACING
+            table.insert(childProxies, bp)
         end)
+        -- half built (or exists() read false for it): made this instant on the live pawn, destroy it by reference
+        -- rather than leave it unattached at the pawn origin
+        if not ok and bp ~= nil then
+            local c = bp
+            ownProxies[c] = nil
+            pcall(function() c:K2_DestroyComponent(c) end)
+        end
     end
     return childProxies
 end
@@ -2768,10 +2855,15 @@ local function pouchSource()
     end
     local out = currentState == STATE_HIP_HOLD or currentState == STATE_SHELL_HOLD
         or currentState == STATE_INSERTING or currentState == STATE_AWAIT_CLOSE
-    return {
-        signature = p.pouchSignature, label = p.pouchLabel, type = pouchType(p), hidden = out,
-        build = function(buildPawn) return buildPouch(buildPawn, p) end,
-    }
+    -- one source table (and build closure) per signature; body_items reads it in the same call and keeps nothing
+    local src = p.pouchSourceCache
+    if src == nil or src.signature ~= p.pouchSignature then
+        src = { signature = p.pouchSignature, label = p.pouchLabel, type = pouchType(p),
+            build = function(buildPawn) return buildPouch(buildPawn, p) end }
+        p.pouchSourceCache = src
+    end
+    src.hidden = out
+    return src
 end
 bodyItems.setProvider("ammo", pouchSource)
 
@@ -3100,22 +3192,6 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
         end
     end
 
-    if weaponAnimJumpPending then
-        if isAlive(weaponAnimJumpPending) then
-            local weaponAnimInst = weaponAnimJumpPending.AnimScriptInstance
-            if isAlive(weaponAnimInst) then
-                local wMontage = nil
-                pcall(function() wMontage = plugin.executeFunction(weaponAnimInst, "GetCurrentActiveMontage") end)
-                if wMontage then
-                    plugin.executeFunction(weaponAnimInst, "Montage_SetPosition", wMontage, weaponAnimJumpTime)
-                    print("[Reload] Weapon montage deferred jump to " .. weaponAnimJumpTime .. "s applied.")
-                end
-            end
-            weaponAnimJumpPending.bPauseAnims = true
-            print("[Reload] Weapon anims PAUSED (deferred jump).")
-        end
-        weaponAnimJumpPending = nil
-    end
 
     -- Deferred char anim fast-forward.
     -- Allows the montage to initialize natively for one tick before fast-forwarding,

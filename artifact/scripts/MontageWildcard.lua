@@ -68,7 +68,9 @@ uevrUtils.registerMontageChangeCallback(function(montage, montageName)
     local isAnim = (montageName ~= nil and string.find(string.lower(montageName), "animmontage") ~= nil)
     gameState.isAnimMontagePlaying = isAnim
     
-    if montageName then
+    -- Debug print removed from the hot path (2026-12-06): it fired on every montage change (every reload, equip,
+    -- melee...). Set _G.MontageWildcardDebug = true to get it back.
+    if montageName and _G.MontageWildcardDebug == true then
         print("[Accessibility-Debug] Montage Changed: " .. tostring(montageName) .. " (isAnimMontage=" .. tostring(isAnim) .. ")")
     end
 

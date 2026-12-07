@@ -117,7 +117,18 @@ function M.print(text, logLevel)
 	end
 end
 
-local function getCachedController(controllerID)
+-- Resolved component per controller ID. getCachedController sits behind every getControllerLocation/Rotation
+-- (100+ call sites, many per tick); the full lookup below (pcall + closure + BlueprintCreatedComponents read
+-- into a new Lua table + is_a) now runs at most once per engine tick per ID. A cached entry is only used while
+-- it belongs to the same actor (actors[] is replaced on create/destroy/reset), passes exists(), and was resolved
+-- in the current tick; destroyController/resetControllers clear it.
+local resolvedComponents = {} -- [controllerID] = {actor = actor, component = component, epoch = n}
+local resolveEpoch = 0
+uevrUtils.registerPreEngineTickCallback(function(engine, delta)
+	resolveEpoch = resolveEpoch + 1
+end, 1000000) -- first, so every consumer this tick sees the new epoch
+
+local function lookupController(controllerID)
 	local actor = actors[controllerID]
 	local found = nil
 	-- Property reads on an actor the engine is mid-destroying throw a C++ exception
@@ -145,6 +156,36 @@ local function getCachedController(controllerID)
 		end
 	end)
 	return found
+end
+
+local function getCachedController(controllerID)
+	local actor = actors[controllerID]
+	local entry = resolvedComponents[controllerID]
+	if entry ~= nil and actor ~= nil and entry.actor == actor and entry.epoch == resolveEpoch
+		and UEVR_UObjectHook.exists(entry.component) then
+		return entry.component
+	end
+	local found = lookupController(controllerID)
+	if found ~= nil then
+		if entry == nil then
+			entry = {}
+			resolvedComponents[controllerID] = entry
+		end
+		entry.actor = actor
+		entry.component = found
+		entry.epoch = resolveEpoch
+	else
+		resolvedComponents[controllerID] = nil
+	end
+	return found
+end
+
+local function clearResolvedController(controllerID)
+	if controllerID == nil then
+		resolvedComponents = {}
+	else
+		resolvedComponents[controllerID] = nil
+	end
 end
 
 
@@ -452,6 +493,7 @@ function M.createController(controllerID)
 end
 
 function M.destroyController(controllerID)
+	clearResolvedController(controllerID)
 	destroyActor(actors[controllerID])
 	actors[controllerID] = nil
 end
@@ -464,6 +506,7 @@ function M.destroyControllers()
 end
 
 function M.resetControllers()
+	clearResolvedController(nil)
 	actors[0] = nil
 	actors[1] = nil
 	actors[2] = nil

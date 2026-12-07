@@ -16,6 +16,48 @@ function M.print(text, logLevel)
 	end
 end
 
+-- Hot paths (lerps, poses) test this before building a log string, so nothing is concatenated per bone
+-- while logging is off.
+local function logEnabled(logLevel)
+	return logLevel <= currentLogLevel
+end
+
+-- Skeleton topology never changes for a component, so per-component lookups are cached (weak keys: a dead
+-- component's cache goes with it). [component][boneFName] = parent bone FName.
+local parentBoneCache = setmetatable({}, {__mode = "k"})
+local function getCachedParentBone(component, boneFName)
+	local perComponent = parentBoneCache[component]
+	if perComponent == nil then
+		perComponent = {}
+		parentBoneCache[component] = perComponent
+	end
+	local parent = perComponent[boneFName]
+	if parent == nil then
+		parent = component:GetParentBone(boneFName)
+		perComponent[boneFName] = parent
+	end
+	return parent
+end
+
+-- Liveness probe for a cached component (ported from the OW2 lerp fix): indexing a freed component throws
+-- (caught here) or loses its methods. Plain function, so pcall needs no closure.
+local function componentHasBoneApi(component)
+	return component.GetParentBone ~= nil and component.SetBoneRotationByName ~= nil
+end
+local function isComponentUsable(component)
+	if component == nil then return false end
+	local ok, alive = pcall(componentHasBoneApi, component)
+	return ok and alive == true
+end
+
+-- setBoneSpaceLocalRotator for callers that already validated the component once per call: no per-bone
+-- exists() and a cached parent bone (one UFunction call less per bone).
+local function setBoneLocalRotatorFast(component, boneFName, localRotator, boneSpace)
+	local pTransform = component:GetBoneTransformByName(getCachedParentBone(component, boneFName), boneSpace)
+	local wRotator = kismet_math_library:TransformRotation(pTransform, localRotator)
+	component:SetBoneRotationByName(boneFName, wRotator, boneSpace)
+end
+
 function M.createPoseableComponent(skeletalMeshComponent, parent, useDefaultPose)
 	local poseableComponent = nil
 	if skeletalMeshComponent ~= nil then
@@ -159,45 +201,84 @@ end
 -- so that all other bones collapse down to the root 
 -- Set parentPathOnly to true to only affect the bones in the parent path of the target bone. For example if you are
 -- calling this function on the tick and need the best performance
+-- Per component, per (target bone, path root): the root bone FName, the target's parent FName and the list of
+-- bones collapsed by the parentPathOnly path. Hands-mode arm montages call transformBoneToRoot every frame; the
+-- hierarchy walks (a GetParentBone call and an FName:to_string per step) are now done once per component.
+local boneToRootCache = setmetatable({}, {__mode = "k"})
+local collapseTransform = nil -- MakeTransform(0, 0, 0.001 scale), built once
+local collapseRotator = nil -- rotator(0, 0, 0), built once
+local collapseScale = nil -- vector(0.001, 0.001, 0.001), built once
+local function getBoneToRootData(poseableComponent, targetBoneName, rootBoneForPath)
+	local perComponent = boneToRootCache[poseableComponent]
+	if perComponent == nil then
+		perComponent = {}
+		boneToRootCache[poseableComponent] = perComponent
+	end
+	local key = tostring(targetBoneName) .. "|" .. tostring(rootBoneForPath)
+	local data = perComponent[key]
+	if data == nil then
+		data = {}
+		data.rootBoneName = M.getRootBoneOfBone(poseableComponent, targetBoneName) --should always be the 0 index bone but just to be safe we trace it back
+		data.parentFName = poseableComponent:GetParentBone(uevrUtils.fname_from_string(targetBoneName)) --the bone above the target bone
+		perComponent[key] = data
+	end
+	return data
+end
+
+local function getParentPath(poseableComponent, data, rootBoneForPath)
+	if data.parentPath == nil then
+		local stopName = "None"
+		if rootBoneForPath ~= nil and rootBoneForPath ~= "" then
+			local pName = poseableComponent:GetParentBone(uevrUtils.fname_from_string(rootBoneForPath))
+			stopName = pName:to_string()
+		end
+		local path = {}
+		local boneName = data.parentFName
+		while boneName:to_string() ~= stopName do
+			path[#path + 1] = boneName
+			boneName = poseableComponent:GetParentBone(boneName)
+		end
+		data.parentPath = path
+	end
+	return data.parentPath
+end
+
 function M.transformBoneToRoot(poseableComponent, targetBoneName, location, rotation, scale, taperOffset, parentPathOnly, rootBoneForPath)
 	if uevrUtils.validate_object(poseableComponent) ~= nil then
 		local boneSpace = 0
-		local rootBoneName = M.getRootBoneOfBone(poseableComponent, targetBoneName) --should always be the 0 index bone but just to be safe we trace it back
-		--M.print("Found root bone " .. rootBoneName:to_string())		
+		local data = getBoneToRootData(poseableComponent, targetBoneName, rootBoneForPath)
+		local rootBoneName = data.rootBoneName
+		--M.print("Found root bone " .. rootBoneName:to_string())
 		local rootTransform = poseableComponent:GetBoneTransformByName(rootBoneName, boneSpace)
 
-		local parentFName = poseableComponent:GetParentBone(uevrUtils.fname_from_string(targetBoneName)) --the bone above the target bone
+		local parentFName = data.parentFName --the bone above the target bone
+
+		if collapseTransform == nil then
+			collapseTransform = kismet_math_library:MakeTransform(uevrUtils.vector(0, 0, 0), uevrUtils.rotator(0,0,0), uevrUtils.vector(0.001, 0.001, 0.001))
+		end
 
 		if parentPathOnly == true then
 			--only affect bones in the parent hierarchy
-			local boneName = parentFName
-			local localTransform = kismet_math_library:MakeTransform(uevrUtils.vector(0, 0, 0), uevrUtils.rotator(0,0,0), uevrUtils.vector(0.001, 0.001, 0.001))
-			--while boneName:to_string() ~= "None" do 
-			if rootBoneForPath == nil or rootBoneForPath == "" then
-				rootBoneForPath = "None"
-			else
-				local pName = poseableComponent:GetParentBone(uevrUtils.fname_from_string(rootBoneForPath))
-				rootBoneForPath = pName:to_string()
-			end
-			while boneName:to_string() ~= rootBoneForPath do
-				M.setBoneSpaceLocalTransform(poseableComponent, boneName, localTransform, boneSpace, rootTransform)
-				boneName = poseableComponent:GetParentBone(boneName)
+			local path = getParentPath(poseableComponent, data, rootBoneForPath)
+			for i = 1, #path do
+				M.setBoneSpaceLocalTransform(poseableComponent, path[i], collapseTransform, boneSpace, rootTransform)
 			end
 		else
 			--loop through all other bones of the skeleton and set their transforms with respect to the root to 0. Do not do this for bones that are children of the target
-			local localTransform = kismet_math_library:MakeTransform(uevrUtils.vector(0, 0, 0), uevrUtils.rotator(0,0,0), uevrUtils.vector(0.001, 0.001, 0.001))
 			local count = poseableComponent:GetNumBones()
 			for index = 1 , count do
 				local childFName = poseableComponent:GetBoneName(index)
 				if not poseableComponent:BoneIsChildOf(childFName, parentFName) then
-					M.setBoneSpaceLocalTransform(poseableComponent, childFName, localTransform, boneSpace, rootTransform)
+					M.setBoneSpaceLocalTransform(poseableComponent, childFName, collapseTransform, boneSpace, rootTransform)
 				end
 			end
 		end
 
 		--special handling for the bone above the target bone to allow for a taper
 		if taperOffset == nil then taperOffset = uevrUtils.vector(0, 0, 0) end
-		local localTransform = kismet_math_library:MakeTransform(kismet_math_library:Add_VectorVector(location, taperOffset), uevrUtils.rotator(0,0,0), uevrUtils.vector(0.001, 0.001, 0.001))
+		if collapseRotator == nil then collapseRotator = uevrUtils.rotator(0,0,0) end
+		if collapseScale == nil then collapseScale = uevrUtils.vector(0.001, 0.001, 0.001) end
+		local localTransform = kismet_math_library:MakeTransform(kismet_math_library:Add_VectorVector(location, taperOffset), collapseRotator, collapseScale)
 		M.setBoneSpaceLocalTransform(poseableComponent, parentFName, localTransform, boneSpace, rootTransform)
 
 		--apply a transform of the target bone with respect the the tranform of the root bone of the skeleton
@@ -320,13 +401,40 @@ function M.hasBone(component, boneName)
 	return index ~= -1
 end
 
+-- Pose/lerp angle tables are static definitions, so the rotator built from one (a MakeRotator UFunction call)
+-- is cached on the angles table itself (weak key). The cached angles are compared on every use, so a table
+-- edited in place (dev panels) rebuilds its rotator.
+local rotatorCache = setmetatable({}, {__mode = "k"})
+local function getCachedRotator(angles, signPitch, signYaw, signRoll)
+	local p, y, r = angles[1] * signPitch, angles[2] * signYaw, angles[3] * signRoll
+	local entry = rotatorCache[angles]
+	if entry == nil or entry.p ~= p or entry.y ~= y or entry.r ~= r then
+		entry = {p = p, y = y, r = r, rotator = uevrUtils.rotator(p, y, r)}
+		rotatorCache[angles] = entry
+	end
+	return entry.rotator
+end
+
 function M.doAnimate(anim, component, mirrorPitch, mirrorYaw, mirrorRoll)
 	local boneSpace = 0
 	if anim ~= nil and component ~= nil then
+		-- validated once per call (was per bone); a component that died since it was registered is skipped
+		-- instead of throwing out of the pose / tick (OW2 fix, 2026-09-27)
+		if uevrUtils.validate_object(component) == nil or not isComponentUsable(component) then
+			if logEnabled(LogLevel.Warning) then M.print("doAnimate: component is gone, skipping", LogLevel.Warning) end
+			return
+		end
+		local signPitch = mirrorPitch == true and -1 or 1
+		local signYaw = mirrorYaw == true and -1 or 1
+		local signRoll = mirrorRoll == true and -1 or 1
+		local logInfo = logEnabled(LogLevel.Info)
 		for boneName, angles in pairs(anim) do
-			local localRotator = uevrUtils.rotator(angles[1] * (mirrorPitch==true and -1 or 1), angles[2] * (mirrorYaw==true and -1 or 1), angles[3] * (mirrorRoll==true and -1 or 1))
-			M.print("Animating " .. boneName .. " " .. localRotator.X .. " " .. localRotator.Y .. " " .. localRotator.Z, LogLevel.Info)
-			M.setBoneSpaceLocalRotator(component, uevrUtils.fname_from_string(boneName), localRotator, boneSpace)
+			local localRotator = getCachedRotator(angles, signPitch, signYaw, signRoll)
+			if logInfo then M.print("Animating " .. boneName .. " " .. localRotator.X .. " " .. localRotator.Y .. " " .. localRotator.Z, LogLevel.Info) end
+			if not pcall(setBoneLocalRotatorFast, component, uevrUtils.fname_from_string(boneName), localRotator, boneSpace) then
+				if logEnabled(LogLevel.Warning) then M.print("doAnimate: bone write failed, component is gone", LogLevel.Warning) end
+				return
+			end
 		end
 	end
 end
@@ -362,7 +470,7 @@ function M.doAnimateForFingerWithIndices(anim, component, boneList)
 end
 
 function M.animate(animID, animName, val)
-	M.print("Called animate with " .. animID .. " " .. animName .. " " .. val, LogLevel.Info)
+	if logEnabled(LogLevel.Info) then M.print("Called animate with " .. animID .. " " .. animName .. " " .. val, LogLevel.Info) end
 	local animation = animations[animID]
 	if animation ~= nil then
 		local component = animation["component"]
@@ -387,11 +495,20 @@ function M.animate(animID, animName, val)
 end
 
 local function lerpAnimation(animID, animName, alpha)
-	M.print("Called lerp with " .. animID .. " " .. animName .. " " .. alpha, LogLevel.Info)
+	if logEnabled(LogLevel.Info) then M.print("Called lerp with " .. animID .. " " .. animName .. " " .. alpha, LogLevel.Info) end
 	local animation = animations[animID]
 	if animation ~= nil then
 		local component = animation["component"]
+		-- A lerp can outlive its component (hands destroyed on level change / rebuild while a grip or trigger
+		-- lerp is still running): indexing the dead userdata threw inside on_pre_engine_tick every tick. Drop
+		-- the reference on the first failure so the lerp finishes silently (OW2 fix, 2026-09-27).
+		if component ~= nil and not isComponentUsable(component) then
+			if logEnabled(LogLevel.Warning) then M.print("lerpAnimation: component for " .. tostring(animID) .. " is gone, dropping it", LogLevel.Warning) end
+			animation["component"] = nil
+			component = nil
+		end
 		if component ~= nil and animation["definitions"] ~= nil and animation["definitions"]["positions"] ~= nil then
+			if uevrUtils.validate_object(component) == nil then return end -- once per call (was per bone)
 			local boneSpace = 0
 			local subAnim = animation["definitions"]["positions"][animName]
 			if subAnim ~= nil then
@@ -404,11 +521,16 @@ local function lerpAnimation(animID, animName, alpha)
 				end
 				if startPose ~= nil and endPose ~= nil then
 					for boneName, angles in pairs(startPose) do
-						local startRotator = uevrUtils.rotator(angles[1], angles[2], angles[3])
-						local endRotator = uevrUtils.rotator(endPose[boneName][1], endPose[boneName][2], endPose[boneName][3])
-						--M.print("Lerping " .. boneName .. " " .. alpha, LogLevel.Info)
-						local localRotator = kismet_math_library:RLerp(startRotator, endRotator, alpha, true)
-						M.setBoneSpaceLocalRotator(component, uevrUtils.fname_from_string(boneName), localRotator, boneSpace)
+						local endAngles = endPose[boneName]
+						if endAngles ~= nil then
+							-- start/end rotators are built once per definition (getCachedRotator), not twice per bone per tick
+							local localRotator = kismet_math_library:RLerp(getCachedRotator(angles, 1, 1, 1), getCachedRotator(endAngles, 1, 1, 1), alpha, true)
+							if not pcall(setBoneLocalRotatorFast, component, uevrUtils.fname_from_string(boneName), localRotator, boneSpace) then
+								if logEnabled(LogLevel.Warning) then M.print("lerpAnimation: bone write failed for " .. tostring(animID) .. ", dropping component", LogLevel.Warning) end
+								animation["component"] = nil
+								break
+							end
+						end
 					end
 				end
 			end
@@ -419,16 +541,16 @@ local function lerpAnimation(animID, animName, alpha)
 end
 
 function M.pose(animID, poseID)
-	M.print("Called pose " .. poseID .. " for animationID " .. animID, LogLevel.Debug)
+	if logEnabled(LogLevel.Debug) then M.print("Called pose " .. poseID .. " for animationID " .. animID, LogLevel.Debug) end
 	--uevrUtils.dumpJson("test", animations)
 	if animations ~= nil and animations[animID] ~= nil and animations[animID]["definitions"] ~= nil and animations[animID]["definitions"]["poses"] ~= nil then
 		local pose = animations[animID]["definitions"]["poses"][poseID]
 		if pose ~= nil then
-			M.print("Found pose " .. poseID, LogLevel.Debug)
+			if logEnabled(LogLevel.Debug) then M.print("Found pose " .. poseID, LogLevel.Debug) end
 			for i, positions in ipairs(pose) do
 				local animName = positions[1]
 				local val = positions[2]
-				M.print("Animating pose index " .. i .. " " .. animID .. " " .. animName .. " " .. val, LogLevel.Info)
+				if logEnabled(LogLevel.Info) then M.print("Animating pose index " .. i .. " " .. animID .. " " .. animName .. " " .. val, LogLevel.Info) end
 				--need to stop all lerps that may be currently happening for this animation id?
 				--uevrUtils.cancelLerp(animID.."-"..animName)			
 
@@ -441,40 +563,85 @@ end
 --initial["right_hand"]["thumb_01_r"]["rotation"] = {-49.577805387668, -13.69705658123, 96.563956884076}
 --initial["right_hand"]["thumb_01_r"]["location"] = {-4.7485139256969, 1.6324441527213, 3.5768162332388}
 
+-- initializeBones scratch objects, created once: the bone's current local location/scale (BreakTransform out
+-- params, consumed immediately), a throwaway rotator out param, a zero rotator input and the local transform.
+local initScratch = nil
+local function getInitScratch()
+	if initScratch == nil then
+		initScratch = {
+			location = uevrUtils.vector(0, 0, 0),
+			scale = uevrUtils.vector(0, 0, 0),
+			breakRotator = uevrUtils.rotator(0, 0, 0),
+			zeroRotator = uevrUtils.rotator(0, 0, 0),
+			transform = uevrUtils.get_struct_object("ScriptStruct /Script/CoreUObject.Transform"),
+		}
+	end
+	return initScratch
+end
+
+-- What getBoneSpaceLocalTransform computes, for initializeBones only: the parent transform is returned for the
+-- write (it was read twice per bone), and the rotation (TransformRotation + two rotators) is only extracted when
+-- the caller does not override it. Location/scale are the shared scratch objects.
+local function readBoneLocalParts(component, boneFName, needRotation, needLocationOrScale)
+	local scratch = getInitScratch()
+	local parentTransform = component:GetBoneTransformByName(getCachedParentBone(component, boneFName), 0)
+	if not needRotation and not needLocationOrScale then
+		return nil, nil, nil, parentTransform
+	end
+	local wTransform = component:GetBoneTransformByName(boneFName, 0)
+	local localTransform = kismet_math_library:ComposeTransforms(wTransform, kismet_math_library:InvertTransform(parentTransform))
+	local rotation = nil
+	if needLocationOrScale then
+		kismet_math_library:BreakTransform(localTransform, scratch.location, scratch.breakRotator, scratch.scale)
+	end
+	if needRotation then
+		--fix for non-working BreakTransform in robocop UB
+		rotation = kismet_math_library:TransformRotation(localTransform, scratch.zeroRotator)
+	end
+	return rotation, scratch.location, scratch.scale, parentTransform
+end
+
 function M.initializeBones(skeletalMeshComponent, initialTransform)
 	if skeletalMeshComponent ~= nil and initialTransform ~= nil then
+		-- validated once per call (getBoneSpaceLocalTransform/setBoneSpaceLocalTransform did it twice per bone)
+		if uevrUtils.validate_object(skeletalMeshComponent) == nil then return end
+		local scratch = getInitScratch()
 		for boneName, transforms in pairs(initialTransform) do
-			local rotation, location, scale = M.getBoneSpaceLocalTransform(skeletalMeshComponent, uevrUtils.fname_from_string(boneName))
+			local boneFName = uevrUtils.fname_from_string(boneName)
+			local rotOverride, locOverride, scaleOverride = transforms["rotation"], transforms["location"], transforms["scale"]
+			local rotation, location, scale, parentTransform = readBoneLocalParts(skeletalMeshComponent, boneFName, rotOverride == nil, locOverride == nil or scaleOverride == nil)
 			--print("AAA",rotation, location, scale)
-			--print("Scale",scale.X,scale.Y,scale.Z)
-			if transforms["rotation"] ~= nil then
-				rotation = uevrUtils.rotator(transforms["rotation"][1], transforms["rotation"][2], transforms["rotation"][3])
+			local pitch, yaw, roll = nil, nil, nil
+			if rotOverride ~= nil then
+				pitch, yaw, roll = rotOverride[1], rotOverride[2], rotOverride[3]
+			elseif rotation ~= nil then
+				pitch, yaw, roll = rotation.Pitch, rotation.Yaw, rotation.Roll
 			end
-			if transforms["location"] ~= nil then
-				location = uevrUtils.vector(transforms["location"][1], transforms["location"][2], transforms["location"][3])
+			if locOverride ~= nil then
+				location = {X = locOverride[1], Y = locOverride[2], Z = locOverride[3]}
 			end
-			if transforms["scale"] ~= nil then
-				scale = uevrUtils.vector(transforms["scale"][1], transforms["scale"][2], transforms["scale"][3])
+			if scaleOverride ~= nil then
+				scale = {X = scaleOverride[1], Y = scaleOverride[2], Z = scaleOverride[3]}
 			end
-			-- print(rotation.Pitch,rotation.Yaw,rotation.Roll)
-			-- print(location.X,location.Y,location.Z)
-			-- print(scale.X,scale.Y,scale.Z)
 			-- NOTE: do not use kismet_math_library:MakeTransform(location, rotation, scale)
 			-- here. Under newer UEVR builds, FVector/FRotator UFunction parameters no
 			-- longer accept uevrlib's generic StructObject wrappers ("Invalid argument
 			-- type for FVector"). FTransform struct objects built via direct field
-			-- writes (uevrUtils.get_transform) still marshal fine, so build it that way.
-			if rotation ~= nil and location ~= nil and scale ~= nil then
-				local localTransform = uevrUtils.get_transform(location, nil, scale)
+			-- writes still marshal fine, so build it that way (same fields uevrUtils.get_transform writes).
+			if pitch ~= nil and location ~= nil and scale ~= nil and parentTransform ~= nil then
+				local localTransform = scratch.transform
 				if localTransform ~= nil then
-					local q = uevrUtils.quatFromRotator(rotation.Pitch, rotation.Yaw, rotation.Roll)
+					localTransform.Translation = uevrUtils.vector_3f(location.X, location.Y, location.Z)
+					localTransform.Scale3D = uevrUtils.vector_3f(scale.X, scale.Y, scale.Z)
+					local q = uevrUtils.quatFromRotator(pitch, yaw, roll)
 					if q ~= nil then
 						localTransform.Rotation.X = q.x
 						localTransform.Rotation.Y = q.y
 						localTransform.Rotation.Z = q.z
 						localTransform.Rotation.W = q.w
 					end
-					M.setBoneSpaceLocalTransform(skeletalMeshComponent, uevrUtils.fname_from_string(boneName), localTransform)
+					local wTransform = kismet_math_library:ComposeTransforms(localTransform, parentTransform)
+					skeletalMeshComponent:SetBoneTransformByName(boneFName, wTransform, 0)
 				end
 			else
 				M.print("initializeBones: skipping bone " .. tostring(boneName) .. " (nil transform part)", LogLevel.Warning)

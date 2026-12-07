@@ -19,7 +19,8 @@
             "Z": -20.399999618530273
         },
         "isDisabledOverride": false,
-        "optimizeBodyRotationCalculations": false,
+        "optimizeBodyLocationCalculations": true,
+        "optimizeBodyRotationCalculations": true,
         "orientRotationToMovement": 1,
         "pawnPositionAnimationScale": 0.2,
         "pawnPositionMode": 2,

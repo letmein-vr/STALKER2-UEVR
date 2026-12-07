@@ -81,6 +81,8 @@ function GestureBase:Reset()
     self.isActive = false
     self.wasActive = false
     self.isLocked = false
+    -- GripGesture: a gesture held back until the grip release (physical throws) must not fire after a reset
+    self.deferredFire = false
 end
 
 -- Returns true if gesture just became active this frame

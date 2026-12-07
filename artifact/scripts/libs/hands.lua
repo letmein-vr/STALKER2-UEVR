@@ -172,6 +172,42 @@ local function getValidRotator(definition, id, default)
 	return uevrUtils.rotator(definition[id][1], definition[id][2], definition[id][3])
 end
 
+-- Location / Rotation / Scale / TaperOffset (+ Config.handTaperValue) of a hand definition as engine objects,
+-- cached per definition table (weak key). updateAnimationFromMesh needs them every frame during arm montages;
+-- rebuilding them cost four struct allocations and a MakeRotator call per hand per frame. The source numbers
+-- are compared on each use, so in-place edits (hand adjust tools, taper setting) rebuild the entry.
+local definitionTransformCache = setmetatable({}, {__mode = "k"})
+local function readTriple(definition, id, d1, d2, d3)
+	local v = definition[id]
+	if v == nil then return d1, d2, d3 end
+	return v[1], v[2], v[3]
+end
+local function getDefinitionTransforms(definition)
+	local lx, ly, lz = readTriple(definition, "Location", 0, 0, 0)
+	local rp, ry, rr = readTriple(definition, "Rotation", 0, 0, 0)
+	local sx, sy, sz = readTriple(definition, "Scale", 1, 1, 1)
+	local tx, ty, tz = readTriple(definition, "TaperOffset", 0, 0, 0)
+	local taper = Config.handTaperValue
+	local entry = definitionTransformCache[definition]
+	if entry ~= nil then
+		local k = entry.key
+		if k[1] == lx and k[2] == ly and k[3] == lz and k[4] == rp and k[5] == ry and k[6] == rr
+			and k[7] == sx and k[8] == sy and k[9] == sz and k[10] == tx and k[11] == ty and k[12] == tz and k[13] == taper then
+			return entry.location, entry.rotation, entry.scale, entry.taperOffset
+		end
+	end
+	entry = {
+		key = {lx, ly, lz, rp, ry, rr, sx, sy, sz, tx, ty, tz, taper},
+		location = getValidVector(definition, "Location", {0,0,0}),
+		rotation = getValidRotator(definition, "Rotation", {0,0,0}),
+		scale = getValidVector(definition, "Scale", {1,1,1}),
+	}
+	local taperVector = getValidVector(definition, "TaperOffset", {0,0,0})
+	entry.taperOffset = uevrUtils.vector(taperVector.X + taper, taperVector.Y, taperVector.Z)
+	definitionTransformCache[definition] = entry
+	return entry.location, entry.rotation, entry.scale, entry.taperOffset
+end
+
 local function getComponentName(componentName)
 	local foundName = componentName
 	if componentName == nil then --just get the first one
@@ -611,15 +647,12 @@ function M.updateAnimationFromMesh(hand, mesh, componentName)
 			if definition ~= nil then
 				local jointName = definition["Name"]
 				if jointName ~= nil and jointName ~= "" then
-					local success, response = pcall(function()		
+					local success, response = pcall(function()
 						component:CopyPoseFromSkeletalComponent(mesh)
 						--component:SetLeaderPoseComponent(mesh, true)
-						local location = getValidVector(definition, "Location", {0,0,0})
-						local rotation = getValidRotator(definition, "Rotation", {0,0,0})
-						local scale = getValidVector(definition, "Scale", {1,1,1})
 						--When an animation is applied, every bone in the entire skeleton is moved, so we need to reapply the transform from wrist to root
-						local taperVector = getValidVector(definition, "TaperOffset", {0,0,0})
-                        local taperOffset = uevrUtils.vector(taperVector.X + Config.handTaperValue, taperVector.Y, taperVector.Z)
+						-- (runs every frame during arm montages: the definition's vectors/rotator are cached, see getDefinitionTransforms)
+						local location, rotation, scale, taperOffset = getDefinitionTransforms(definition)
 						local optimizeAnimationFromMesh = handDefinitions[componentName]["OptimizeAnimations"] ~= false
 						local optimizationRootBone = definition["OptimizeAnimationsRootBone"]
 						animation.transformBoneToRoot(component, jointName, location, rotation, scale, taperOffset, optimizeAnimationFromMesh, optimizationRootBone)
@@ -846,14 +879,14 @@ function M.hideHands(val)
 end
 
 local function executeIsHiddenCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_hidden", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_hidden", ...)
 end
 function M.registerIsHiddenCallback(func)
 	uevrUtils.registerUEVRCallback("is_hands_hidden", func)
 end
 
 local function executeIsAnimatingFromMeshCallback(...)
-	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_animating_from_mesh", table.unpack({...}))
+	return uevrUtils.executeUEVRCallbacksWithPriorityBooleanResult("is_hands_animating_from_mesh", ...)
 end
 function M.registerIsAnimatingFromMeshCallback(func)
 	uevrUtils.registerUEVRCallback("is_hands_animating_from_mesh", func)
@@ -1477,7 +1510,8 @@ end
 
 local function applyBlendItem(item, alpha)
 	local component = item.component
-	local hitResult = uevrUtils.get_struct_object("ScriptStruct /Script/Engine.HitResult")
+	-- shared out-param struct (a new HitResult StructObject per item per frame before)
+	local hitResult = reusable_hit_result or uevrUtils.get_reuseable_struct_object("ScriptStruct /Script/Engine.HitResult")
 	local loc, rot
 	if alpha >= 1 then
 		-- Land exactly on the target, same values the instant attach would set

@@ -978,6 +978,7 @@ local function updateKeyPress()
 	local keyStruct = nil
 	for key, elem in pairs(keyBindList) do
 		if pc == nil then pc = uevr.api:get_player_controller(0) end -- dont allocate until we know its needed
+		if pc == nil or M.validate_object(pc) == nil then return end -- no (live) player controller during loads
 		if keyStruct == nil then keyStruct = M.get_reuseable_struct_object("ScriptStruct /Script/InputCore.Key") end
 		keyStruct.KeyName = M.fname_from_string(key)
 		if pc:IsInputKeyDown(keyStruct) then
@@ -995,6 +996,36 @@ local function updateKeyPress()
 	end
 end
 
+-- Rate-limited error reporting for everything the master ticks dispatch (callbacks, timers, delays, lerps).
+-- A callback that throws used to abort the whole dispatch (and, from a timer or delay, did so on every tick:
+-- a throwing setTimeout was never removed). Errors are now contained per callback and logged at most once
+-- per ERROR_LOG_INTERVAL seconds per source, with the number of repeats suppressed in between.
+local ERROR_LOG_INTERVAL = 5.0
+local errorLogState = {}
+local function reportError(source, err)
+	local now = os.clock()
+	local state = errorLogState[source]
+	if state == nil then
+		state = {last = -math.huge, suppressed = 0}
+		errorLogState[source] = state
+	end
+	if now - state.last < ERROR_LOG_INTERVAL then
+		state.suppressed = state.suppressed + 1
+		return
+	end
+	local text = "[uevr_utils] " .. tostring(source) .. " failed: " .. tostring(err)
+	if state.suppressed > 0 then
+		text = text .. " (" .. state.suppressed .. " more since last report)"
+	end
+	state.last = now
+	state.suppressed = 0
+	print(text)
+	if uevr ~= nil and uevr.params ~= nil and uevr.params.functions ~= nil and uevr.params.functions.log_error ~= nil then
+		pcall(uevr.params.functions.log_error, text)
+	end
+end
+M.reportError = reportError
+
 local delayList = {}
 function setTimeout(msec, func)
 	table.insert(delayList, {countDown = msec/1000, func = func})
@@ -1011,12 +1042,17 @@ end
 
 local function updateDelay(delta)
 	for i = #delayList, 1, -1 do
-		delayList[i]["countDown"] = delayList[i]["countDown"] - delta
-		if delayList[i]["countDown"] < 0 then
-			if delayList[i]["func"] ~= nil then
-				delayList[i]["func"]()
+		local entry = delayList[i]
+		if entry ~= nil then
+			entry.countDown = entry.countDown - delta
+			if entry.countDown < 0 then
+				-- Removed BEFORE the call: a throwing delay used to stay in the list and throw on every tick.
+				table.remove(delayList, i)
+				if entry.func ~= nil then
+					local ok, err = pcall(entry.func)
+					if not ok then reportError("setTimeout callback", err) end
+				end
 			end
-			table.remove(delayList, i)
 		end
 	end
 end
@@ -1041,12 +1077,18 @@ end
 
 local function updateTimer(delta)
 	for i = #timerList, 1, -1 do
-		timerList[i]["countDown"] = timerList[i]["countDown"] - delta
-		if timerList[i]["countDown"] < 0 then
-			if timerList[i]["func"] ~= nil then
-				timerList[i]["func"]()
+		local entry = timerList[i]
+		if entry ~= nil then
+			entry.countDown = entry.countDown - delta
+			if entry.countDown < 0 then
+				-- Re-armed BEFORE the call: a throwing interval used to keep a negative countdown and fire
+				-- (and throw) on every tick instead of once per period.
+				entry.countDown = entry.countDown + entry.period
+				if entry.func ~= nil then
+					local ok, err = pcall(entry.func)
+					if not ok then reportError("setInterval callback", err) end
+				end
 			end
-			timerList[i]["countDown"] = timerList[i]["countDown"] + timerList[i]["period"]
 		end
 	end
 end
@@ -1148,14 +1190,24 @@ function M.lerp(lerpID, startAlpha, endAlpha, duration, userdata, callback)
 		--print("Created lerp\n")
 	end
 end
+local lerpCleanup = {} -- reused: no table per tick
 local function updateLerp(delta)
-	local cleanup = {}
+	local count = 0
 	for id, lerp in pairs(lerpList) do
-		lerp:tick(delta)
-		if lerp:isFinished() then table.insert(cleanup, id) end
+		local ok, err = pcall(lerp.tick, lerp, delta)
+		if not ok then
+			-- a lerp whose callback throws (e.g. its component died) is dropped instead of throwing every tick
+			reportError("lerp '" .. tostring(id) .. "'", err)
+			count = count + 1
+			lerpCleanup[count] = id
+		elseif lerp:isFinished() then
+			count = count + 1
+			lerpCleanup[count] = id
+		end
 	end
-	for i = 1, #cleanup do
-		lerpList[cleanup[i]] = nil
+	for i = 1, count do
+		lerpList[lerpCleanup[i]] = nil
+		lerpCleanup[i] = nil
 		--print("Deleted lerp\n")
 	end
 end
@@ -1263,58 +1315,113 @@ local function updateLazyPoll(delta)
 	if on_lazy_poll ~= nil then --don't bother doing anything if nothing is listening
 		lazyElapsedTime = lazyElapsedTime + delta
 		if lazyElapsedTime > lazyPollTime then
-			on_lazy_poll()
 			lazyElapsedTime = 0
+			local ok, err = pcall(on_lazy_poll)
+			if not ok then reportError("on_lazy_poll", err) end
 		end
 	end
 end
 
+-- Insertion order breaks priority ties, so callbacks of equal priority always run in registration order
+-- (table.sort is not stable: every registration could reshuffle them, e.g. the IK tick relative to other
+-- priority-0 tick consumers after each rig rebuild).
+local callbackSequence = 0
+local function compareCallbackEntries(a, b)
+	if a.priority ~= b.priority then
+		return a.priority > b.priority
+	end
+	return a.seq < b.seq
+end
+
 local function registerUEVRCallback(callbackName, callbackFunc, priority)
 	if priority == nil then priority = 0 end
-	if uevrCallbacks[callbackName] == nil then uevrCallbacks[callbackName] = {} end
+	local list = uevrCallbacks[callbackName] or {}
 
-	for i, existingEntry in ipairs(uevrCallbacks[callbackName]) do
+	for i, existingEntry in ipairs(list) do
 		if existingEntry.func == callbackFunc then
 			--print("Function already exists")
 			return
 		end
 	end
 
-	table.insert(uevrCallbacks[callbackName], {func = callbackFunc, priority = priority})
-	-- Sort by priority (highest priority first)
-	table.sort(uevrCallbacks[callbackName], function(a, b)
-		return a.priority > b.priority
-	end)
+	-- Copy-on-write (same as unregisterUEVRCallback): a dispatch already iterating the old list is not
+	-- disturbed by a callback that registers another one.
+	local newList = {}
+	for i = 1, #list do newList[i] = list[i] end
+	callbackSequence = callbackSequence + 1
+	newList[#newList + 1] = {func = callbackFunc, priority = priority, seq = callbackSequence}
+	-- Sort by priority (highest priority first), registration order within a priority
+	table.sort(newList, compareCallbackEntries)
+	uevrCallbacks[callbackName] = newList
 end
 
 function M.registerUEVRCallback(callbackName, callbackFunc, priority)
 	registerUEVRCallback(callbackName, callbackFunc, priority)
 end
 
+-- Removes a callback by function identity. Copy-on-write: a dispatch already iterating the old list (a callback
+-- that unregisters itself or another one, e.g. an IK rig destroyed from a tick) finishes on that list unchanged.
+-- Before this existed, ik.lua's M.destroy found no unregister function, so every destroyed rig kept its tickFn and
+-- liveUpdateFn registered for the rest of the session (one zombie per level load / rig rebuild).
+function M.unregisterUEVRCallback(callbackName, callbackFunc)
+	local list = uevrCallbacks[callbackName]
+	if list == nil or callbackFunc == nil then return false end
+	local kept, removed = {}, false
+	for _, entry in ipairs(list) do
+		if entry.func == callbackFunc then
+			removed = true
+		else
+			kept[#kept + 1] = entry
+		end
+	end
+	if removed then uevrCallbacks[callbackName] = kept end
+	return removed
+end
+
 --note that only the last result will be returned for functions that return results
 --therefore, for function returning results, only one callback should be 
 --registered system wide or use executeUEVRCallbacksWithBooleanResult
+-- pcall(entry.func, ...) result unpacker for executeUEVRCallbacks: returns the number of results with trailing
+-- nils trimmed (same as the old #{...} test), then up to four results; more than four come back packed in one
+-- table (rare; avoids a table per call in the common case).
+local function collectCallbackResult(callbackName, ok, ...)
+	if not ok then
+		reportError("callback '" .. tostring(callbackName) .. "'", (...))
+		return 0
+	end
+	local n = select('#', ...)
+	while n > 0 and select(n, ...) == nil do n = n - 1 end
+	if n > 4 then return n, table.pack(...) end
+	return n, ...
+end
+
 local function executeUEVRCallbacks(callbackName, ...)
-	if uevrCallbacks[callbackName] ~= nil then
-		local lastResults = nil
-		for i, entry in ipairs(uevrCallbacks[callbackName]) do
-			local results = {entry.func(table.unpack({...}))}
-			if #results > 0 then
-				lastResults = results
+	local list = uevrCallbacks[callbackName]
+	if list ~= nil then
+		local lastN, r1, r2, r3, r4 = 0, nil, nil, nil, nil
+		for i = 1, #list do
+			local n, a1, a2, a3, a4 = collectCallbackResult(callbackName, pcall(list[i].func, ...))
+			if n > 0 then
+				lastN, r1, r2, r3, r4 = n, a1, a2, a3, a4
 			end
 		end
-		if lastResults then
-			return table.unpack(lastResults)
+		if lastN > 4 then
+			return table.unpack(r1, 1, r1.n)
+		elseif lastN > 0 then
+			return r1, r2, r3, r4
 		end
 	end
 end
 
 local function executeUEVRCallbacksWithBooleanResult(callbackName, ...)
 	local result = nil
-	if uevrCallbacks[callbackName] ~= nil then
-		for i, entry in ipairs(uevrCallbacks[callbackName]) do
-			local funcResult = entry.func(table.unpack({...}))
-			if funcResult ~= nil then
+	local list = uevrCallbacks[callbackName]
+	if list ~= nil then
+		for i = 1, #list do
+			local ok, funcResult = pcall(list[i].func, ...)
+			if not ok then
+				reportError("callback '" .. tostring(callbackName) .. "'", funcResult)
+			elseif funcResult ~= nil then
 				result = result or funcResult
 			end
 		end
@@ -1325,13 +1432,18 @@ end
 local function executeUEVRCallbacksWithPriorityBooleanResult(callbackName, ...)
 	local result = nil
 	local priority = 0
-	if uevrCallbacks[callbackName] ~= nil then
-		for i, entry in ipairs(uevrCallbacks[callbackName]) do
-			local funcResult, funcPriority = entry.func(table.unpack({...}))
-			if funcPriority == nil then funcPriority = 0 end
-			if funcResult ~= nil and funcPriority >= priority then
-				result = result or funcResult
-				priority = funcPriority
+	local list = uevrCallbacks[callbackName]
+	if list ~= nil then
+		for i = 1, #list do
+			local ok, funcResult, funcPriority = pcall(list[i].func, ...)
+			if not ok then
+				reportError("callback '" .. tostring(callbackName) .. "'", funcResult)
+			else
+				if funcPriority == nil then funcPriority = 0 end
+				if funcResult ~= nil and funcPriority >= priority then
+					result = result or funcResult
+					priority = funcPriority
+				end
 			end
 		end
 	end
@@ -1548,11 +1660,18 @@ function M.initUEVR(UEVR, callbackFunc)
 	reusable_hit_result = M.get_reuseable_struct_object("ScriptStruct /Script/Engine.HitResult")
 	temp_transform = M.get_reuseable_struct_object("ScriptStruct /Script/CoreUObject.Transform")
 
+	-- Every stage below is contained (pcall with the function value: no closure per call). One throwing
+	-- stage or global handler used to abort the rest of the tick, including every registered callback.
+	local function guarded(source, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if not ok then reportError(source, err) end
+	end
+
 	uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
 		executeUEVRCallbacks("onPreInputGetState", retval, user_index, state)
 
 		if on_xinput_get_state ~= nil then
-			on_xinput_get_state(retval, user_index, state)
+			guarded("on_xinput_get_state", on_xinput_get_state, retval, user_index, state)
 		end
 
 		executeUEVRCallbacks("onInputGetState", retval, user_index, state)
@@ -1562,55 +1681,45 @@ function M.initUEVR(UEVR, callbackFunc)
 
 	uevr.sdk.callbacks.on_pre_calculate_stereo_view_offset(function(device, view_index, world_to_meters, position, rotation, is_double)
 		if on_pre_calculate_stereo_view_offset ~= nil then
-			on_pre_calculate_stereo_view_offset(device, view_index, world_to_meters, position, rotation, is_double)
+			guarded("on_pre_calculate_stereo_view_offset", on_pre_calculate_stereo_view_offset, device, view_index, world_to_meters, position, rotation, is_double)
 		end
 
 		executeUEVRCallbacks("preCalculateStereoView", device, view_index, world_to_meters, position, rotation, is_double)
 	end)
 
 	uevr.sdk.callbacks.on_post_calculate_stereo_view_offset(function(device, view_index, world_to_meters, position, rotation, is_double)
-		local success, response = pcall(function()
-			if on_post_calculate_stereo_view_offset ~= nil then
-				on_post_calculate_stereo_view_offset(device, view_index, world_to_meters, position, rotation, is_double)
-			end
-
-			executeUEVRCallbacks("postCalculateStereoView", device, view_index, world_to_meters, position, rotation, is_double)
-		end)
-		if success == false then
-			M.print("[on_post_calculate_stereo_view_offset] " .. response, LogLevel.Error)
+		if on_post_calculate_stereo_view_offset ~= nil then
+			guarded("on_post_calculate_stereo_view_offset", on_post_calculate_stereo_view_offset, device, view_index, world_to_meters, position, rotation, is_double)
 		end
+
+		executeUEVRCallbacks("postCalculateStereoView", device, view_index, world_to_meters, position, rotation, is_double)
 	end)
 
 	uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
-		--local success, response = pcall(function()
-			pawn = uevr.api:get_local_pawn(0)
-			updateCurrentLevel()
-			updateDelay(delta)
-			updateTimer(delta)
-			updateDeferrals(delta)
-			updateLazyPoll(delta)
-			updateKeyPress()
-			updateLerp(delta)
-			updateGamePaused()
-			updateCharacterHidden()
-			updateCutscene()
-			updateMontage()
-			updateUEVRUIState()
+		pawn = uevr.api:get_local_pawn(0)
+		guarded("level change", updateCurrentLevel)
+		updateDelay(delta)    -- contains each callback itself
+		updateTimer(delta)    -- contains each callback itself
+		updateDeferrals(delta)
+		updateLazyPoll(delta)
+		guarded("key binds", updateKeyPress)
+		updateLerp(delta)     -- contains each lerp itself
+		guarded("game paused", updateGamePaused)
+		guarded("character hidden", updateCharacterHidden)
+		guarded("cutscene", updateCutscene)
+		guarded("montage", updateMontage)
+		guarded("uevr ui", updateUEVRUIState)
 
-			if on_pre_engine_tick ~= nil then
-				on_pre_engine_tick(engine, delta)
-			end
+		if on_pre_engine_tick ~= nil then
+			guarded("on_pre_engine_tick", on_pre_engine_tick, engine, delta)
+		end
 
-			executeUEVRCallbacks("preEngineTick", engine, delta)
-		-- end)
-		-- if success == false then
-		-- 	M.print("[on_pre_engine_tick] " .. response, LogLevel.Error)
-		-- end
+		executeUEVRCallbacks("preEngineTick", engine, delta)
 	end)
 
 	uevr.sdk.callbacks.on_post_engine_tick(function(engine, delta)
 		if on_post_engine_tick ~= nil then
-			on_post_engine_tick(engine, delta)
+			guarded("on_post_engine_tick", on_post_engine_tick, engine, delta)
 		end
 
 		executeUEVRCallbacks("postEngineTick", engine, delta)
@@ -1691,6 +1800,14 @@ end
 
 function M.registerPostEngineTickCallback(func, priority)
 	registerUEVRCallback("postEngineTick", func, priority)
+end
+
+function M.unregisterPreEngineTickCallback(func)
+	return M.unregisterUEVRCallback("preEngineTick", func)
+end
+
+function M.unregisterPostEngineTickCallback(func)
+	return M.unregisterUEVRCallback("postEngineTick", func)
 end
 
 function M.registerPreCalculateStereoViewCallback(func, priority)
@@ -4025,13 +4142,18 @@ hook_function("Class /Script/Engine.PlayerController", "ClientRestart", true, ni
 local function executeUEVRCallbacksWithPriorityResult(callbackName, ...)
 	local result = nil
 	local priority = 0
-	if uevrCallbacks[callbackName] ~= nil then
-		for i, entry in ipairs(uevrCallbacks[callbackName]) do
-			local funcResult, funcPriority = entry.func(table.unpack({...}))
-			if funcPriority == nil then funcPriority = 0 end
-			if funcResult ~= nil and funcPriority >= priority then
-				result = funcResult
-				priority = funcPriority
+	local list = uevrCallbacks[callbackName]
+	if list ~= nil then
+		for i = 1, #list do
+			local ok, funcResult, funcPriority = pcall(list[i].func, ...)
+			if not ok then
+				reportError("callback '" .. tostring(callbackName) .. "'", funcResult)
+			else
+				if funcPriority == nil then funcPriority = 0 end
+				if funcResult ~= nil and funcPriority >= priority then
+					result = funcResult
+					priority = funcPriority
+				end
 			end
 		end
 	end

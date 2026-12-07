@@ -61,7 +61,11 @@ function M:set(key, value, persist)
     else
         self.parameters[key] = value
     end
-    self.isDirty = persist == nil and false or persist
+    -- Only ever SETS the flag; the autosave clears it after writing. It used to be assigned from persist, so a
+    -- later non-persisted set() (e.g. scope create() after a zoom change) cleared a pending save.
+    if persist then
+        self.isDirty = true
+    end
 end
 
 -- Gets a parameter value by key

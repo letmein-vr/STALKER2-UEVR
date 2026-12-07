@@ -240,15 +240,15 @@ end
 
 --called when an attachment that is a grip attachment has changed
 local function executeGripAttachmentChanged(...)
-	uevrUtils.executeUEVRCallbacks("attachment_grip_changed", table.unpack({...}))
+	uevrUtils.executeUEVRCallbacks("attachment_grip_changed", ...)
 end
 
 local function executeGripAttachmentRotationChange(...)
-	uevrUtils.executeUEVRCallbacks("attachment_grip_rotation_change", table.unpack({...}))
+	uevrUtils.executeUEVRCallbacks("attachment_grip_rotation_change", ...)
 end
 
 local function executeGripAnimationChange(...)
-	uevrUtils.executeUEVRCallbacks("attachment_grip_animation_changed", table.unpack({...}))
+	uevrUtils.executeUEVRCallbacks("attachment_grip_animation_changed", ...)
 end
 
 

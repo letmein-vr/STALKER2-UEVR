@@ -475,7 +475,7 @@
             "T_inv_w_kaimanov_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/pm/SK_pm.SK_pm",
             "T_inv_w_krivenko_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp",
             "T_inv_w_m10_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/smg/m1000/SK_m1000.SK_m1000",
-            "T_inv_w_pm_monolith_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp",
+            "T_inv_w_pm_monolith_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/pm/SK_pm.SK_pm",
             "T_inv_w_rhino_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp"
         },
         "materials": {

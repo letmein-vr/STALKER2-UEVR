@@ -450,7 +450,8 @@ local isMagazineMontageActive = false  -- Track if magazine attach/detach montag
 local lastMenuState = false  -- Track menu state changes
 local simulateReloadHandPosition = false  -- Track reload hand simulation toggle
 local simulateTwoHandMode = false -- Track two-handed simulation toggle
-local cachedLHPose = nil -- Cache the "correct" left hand pose for restoration
+local cachedLHPose = nil -- Cache the "correct" left hand pose for restoration (per weapon: cleared on weapon / level change)
+local lastSuitSkeletalMesh = nil -- suit change watcher (bottom of the file); declared here so the level-change branch can reset it
 local savedAimMethod = nil  -- Store aim method before climbing
 local lastClimbingState = false  -- Track climbing state changes
 local brightnessDirty = false -- Track if brightness needs saving
@@ -851,7 +852,9 @@ local function syncProxyVariant()
 end
 
 -- Helper to save current settings to profile
-local function saveWeaponProfile()
+-- deferred = true from gameplay paths (pose capture, brightness release): Config:requestSave() instead of the
+-- synchronous ~570 KB settings.json write (flushed when a menu opens / on level change / script reset).
+local function saveWeaponProfile(deferred)
     if currentWeaponName then
         if not Config.weaponProfiles[currentWeaponName] then Config.weaponProfiles[currentWeaponName] = {} end
         local profile = Config.weaponProfiles[currentWeaponName]
@@ -905,9 +908,13 @@ local function saveWeaponProfile()
             scopeProf.scopeBrightness = Config.scopeBrightnessAmplifier
             scopeProf.scopeExposureBias = Config.scopeExposureBias
         end
-        
-        Config:markDirty()
-        Config:save()
+
+        if deferred then
+            Config:requestSave()
+        else
+            Config:markDirty()
+            Config:save()
+        end
     end
 end
 
@@ -978,6 +985,39 @@ end
 
 
 
+-- NumPad 0 = reset the current weapon's cached left hand pose to the JSON default. Polled from the gameplay tick
+-- (every 6 ticks, pcall'd) instead of uevr_utils' register_key_bind: its per-tick key poll dereferences the player
+-- controller unguarded in the lib's master tick, so a nil controller (loading) would break the whole lib tick.
+local numPadZeroName = nil
+local numPadZeroWasDown = false
+local numPadZeroTick = 0
+local function pollNumPadZeroReset()
+    numPadZeroTick = numPadZeroTick + 1
+    if numPadZeroTick % 6 ~= 0 then return end
+    local down = false
+    pcall(function()
+        local pc = uevr.api:get_player_controller(0)
+        if pc == nil then return end
+        if numPadZeroName == nil then numPadZeroName = uevrUtils.fname_from_string("NumPadZero") end
+        local key = uevrUtils.get_reuseable_struct_object("ScriptStruct /Script/InputCore.Key")
+        if key == nil then return end
+        key.KeyName = numPadZeroName
+        down = pc:IsInputKeyDown(key) == true
+    end)
+    local pressed = down and not numPadZeroWasDown
+    numPadZeroWasDown = down
+    if not pressed then return end
+    if currentWeaponName and Config.weaponProfiles[currentWeaponName] then
+        Config.weaponProfiles[currentWeaponName].leftHandPose = nil
+        cachedLHPose = getSpecificHandPose(currentWeaponName) -- Re-load from JSON fallback
+        if cachedLHPose then
+            hands.setHandPose(0, cachedLHPose)
+        end
+        print("[HandPose] RESET dynamic pose for " .. currentWeaponName .. " (NumPad 0)")
+        saveWeaponProfile(true)
+    end
+end
+
 uevr.sdk.callbacks.on_pre_engine_tick(
     function(engine, delta)
         engineTickCount = engineTickCount + 1
@@ -988,6 +1028,15 @@ uevr.sdk.callbacks.on_pre_engine_tick(
         -- used to consume the edge, so this branch never ran (see gamestate.lua).
         if gameState:IsLevelChanged(engine, "entry") then
             print("Level changed, resetting game state and motion controllers")
+            -- gameState:Update() is skipped on this tick: drop the old world's pawn / weapon so later callbacks in
+            -- this tick (hands.lua ladder check, ...) never read a freed object (a save load swaps the world inside
+            -- the engine tick).
+            gameState._framePawn = nil
+            gameState._frameWeapon = nil
+            cachedLHPose = nil
+            lastSuitSkeletalMesh = nil
+            -- settings written during play were deferred (Config:requestSave); a load screen hides the write
+            pcall(function() Config:flushDeferredSave() end)
             -- Release before Reset(): GestureBase:Reset() zeroes wasActive, after which
             -- JustDeactivated() can never fire, so any gesture holding a key DOWN right
             -- now would lose its SendKeyUp permanently and leave that key actuated in
@@ -1077,6 +1126,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     uevr.params.vr.set_mod_value("UI_FollowView", "false")  -- Game aim (fixed UI)
                     -- print("Menu opened - switched to Game aim method (0)")
                     _G.menuExitEnforceTicks = 0  -- cancel any pending HMD re-assertion
+                    -- settings saved during play were deferred (Config:requestSave): write them now, the world
+                    -- is paused / a screen is up, so the synchronous settings.json write is not seen
+                    pcall(function() Config:flushDeferredSave() end)
                 else
                     -- Exiting menu - restore to HMD aim for gameplay
                     uevr.params.vr.set_mod_value("VR_AimMethod", aimMethodFor("1", "0"))  -- HMD aim
@@ -1333,6 +1385,10 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                             -- Clear weapon cache on weapon swap: prevents stale data and memory accumulation
                             -- Cache is only useful for the current weapon so wiping it is always safe
                             gameState.weaponCache = {}
+                            -- The session-cached left hand pose belongs to the previous weapon (2026-12-06):
+                            -- never cleared before, so after the first montage / ladder every later weapon
+                            -- two-handed (non game-grip) and reloaded with that first weapon's finger pose.
+                            cachedLHPose = nil
 
                             -- Interactive ADS lockout: prevent stale weaponNearHMD from immediately
                             -- triggering ADS on the new weapon before the player has raised it
@@ -1538,7 +1594,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     local capWeaponName = currentWeaponName
                     uevrUtils.setTimeout(500, function()
                         -- Ensure weapon hasn't changed since timeout started, and we aren't in a montage, menu, or attachment mod animation
-                        if capWeaponMesh == gameState:GetEquippedWeapon() and capWeaponName and not gameState.isMontageAttached and not gameState.inMenu and not gameState.isInventoryPDA and not isWeaponModMontageActive and not isMagazineMontageActive then
+                        -- The weapon component is recycled across weapons, so the mesh check alone let a switch
+                        -- A -> B within 500 ms capture B's pose as A's (2026-12-06): the name must still match too.
+                        if capWeaponMesh == gameState:GetEquippedWeapon() and capWeaponName and capWeaponName == currentWeaponName and not gameState.isMontageAttached and not gameState.inMenu and not gameState.isInventoryPDA and not isWeaponModMontageActive and not isMagazineMontageActive then
                             -- PERF (2026-09-21): only capture when this weapon has no cached pose yet.
                             -- getSpecificHandPose() tier 1 returns the cached table anyway, so re-capturing
                             -- on EVERY equip only cost a throwaway PoseableMesh + ~20 MIDs and a full
@@ -1566,7 +1624,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                                     -- print("  " .. tostring(k) .. " = {" .. tostring(v[1]) .. ", " .. tostring(v[2]) .. ", " .. tostring(v[3]) .. "}")
                                     break -- Just print one to verify the structure
                                 end
-                                saveWeaponProfile()
+                                saveWeaponProfile(true) -- deferred: this runs half a second into gameplay
                             end
                             end
                         end
@@ -1619,21 +1677,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 -- Injecting 'R' was forcing the game into Keyboard/Mouse mode, causing ghost inputs.
                 -- The native X button press handles reloads natively.
 
-                -- Shortcut to RESET poisoned hand poses (NumPad 0)
-                -- We register this once to handle the keyboard event
-                doOnce(function()
-                    register_key_bind("NumPadZero", function()
-                        if currentWeaponName and Config.weaponProfiles[currentWeaponName] then
-                            Config.weaponProfiles[currentWeaponName].leftHandPose = nil
-                            cachedLHPose = getSpecificHandPose(currentWeaponName) -- Re-load from JSON fallback
-                            if cachedLHPose then
-                                hands.setHandPose(0, cachedLHPose)
-                            end
-                            -- print("[HandPose] RESET dynamic pose for " .. currentWeaponName .. ". Reverting to JSON default.")
-                            saveWeaponProfile()
-                        end
-                    end)
-                end, Once.EVER)
+                -- Shortcut to RESET poisoned hand poses (NumPad 0). Was a doOnce(...) whose returned object was
+                -- never called: the bind never existed and every tick built a table + closures (2026-12-06).
+                pollNumPadZeroReset()
 
                 -- Specialized logic for hand attachment and pose
                 local currentMontageState = gameState.isMontageAttached
@@ -2276,7 +2322,7 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
             brightnessDirty = true
         end
     elseif brightnessDirty then
-        saveWeaponProfile()
+        saveWeaponProfile(true) -- deferred: released in gameplay
         brightnessDirty = false
         -- print("Scope Brightness Saved: " .. tostring(Config.scopeBrightnessAmplifier))
     end
@@ -2289,6 +2335,8 @@ uevr.sdk.callbacks.on_script_reset(function()
     -- Same reasoning as the level-change path: release held keys BEFORE the gesture
     -- state that owns them is wiped, or they stay stuck down in the game.
     gameState:ReleaseAllKeys()
+    -- write any settings deferred during play (Config:requestSave) before the Lua state goes away
+    pcall(function() Config:flushDeferredSave() end)
     currentPreset:Reset()
     gameState:Reset() -- Reset the game state to initial conditions
     motionControllerActors:Reset() -- Reset the motion controller actors
@@ -3278,6 +3326,8 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             local lt = physicalThrow.getLastThrow()
             imgui.text("Last throw: " .. tostring(lt.text))
             imgui.text("Trigger = overarm throw, right grip = underarm throw. Release with the hand still = nothing thrown.")
+            -- extra tuning owned by stalker2/physical_throw.lua (optional: absent in older versions of the module)
+            if physicalThrow.drawExtraTuningUI then physicalThrow.drawExtraTuningUI() end
             imgui.tree_pop()
         end
 
@@ -4495,6 +4545,7 @@ function spawnRendererStabilizer()
     local p = uevr.api:get_local_pawn(0)
     if p == nil then return end
 
+    local created = nil -- kept outside the pcall: a throw after creation must not leak the light (2026-12-06)
     local ok, result = pcall(function()
         -- create_component_of_class with parent=p calls AddComponentByClass internally,
         -- which registers the component as a child of the pawn actor.
@@ -4513,6 +4564,7 @@ function spawnRendererStabilizer()
             print("[RendererStabilizer] ERROR: create_component_of_class returned nil")
             return nil
         end
+        created = comp
         comp:SetIntensity(0.001)   -- near-zero: invisible but non-zero so UE won't cull it
         comp:SetAttenuationRadius(100000.0)
         comp:SetCastShadows(false)
@@ -4525,6 +4577,10 @@ function spawnRendererStabilizer()
         rendererStabilizerComponent = result
     elseif not ok then
         print("[RendererStabilizer] ERROR during spawn: " .. tostring(result))
+        -- the setup threw after the light was created: destroy it, or the 5 s re-spawn interval adds one per try
+        if created ~= nil then
+            pcall(function() uevrUtils.destroyComponent(created, false) end)
+        end
     end
 end
 
@@ -4582,7 +4638,8 @@ end)
 -- re-arms the auto-create system so they are rebuilt from the
 -- new mesh (picking up the new sleeve/glove textures).
 -- ============================================================
-local lastSuitSkeletalMesh = nil
+-- lastSuitSkeletalMesh is declared near the top (reset in the level-change branch: a save with another suit
+-- must not trigger a second hands rebuild on top of the level-load one)
 uevrUtils.setInterval(1000, function()
     local p = uevr.api:get_local_pawn(0)
     if p == nil or p.Mesh == nil then return end

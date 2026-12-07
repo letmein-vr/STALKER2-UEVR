@@ -23,6 +23,17 @@ local function createKeyPresExecutionCB(key, gesture_config_key)
     return GestureKeys.createKeyPressCB(key, gesture_config_key)
 end
 
+-- Chest grenade draw (stalker2/physical_throw.lua): tells the throw module that the grip held from here on is a
+-- draw, so its release throws the grenade (queued until the game has it in hand). hand: 0 left, 1 right controller.
+local function withThrowDraw(callback, hand)
+    return function(gesture, context)
+        if gesture:JustActivated() and Config.gestures.grenade and _G.physicalThrowNoteDraw ~= nil then
+            pcall(_G.physicalThrowNoteDraw, hand)
+        end
+        return callback(gesture, context)
+    end
+end
+
 local function createKeyHoldExecutionCB(key, hold_duration, gesture_config_key)
     return function(gesture, context)
         if gesture:JustActivated() then
@@ -118,7 +129,8 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
     local grenadeGestureRH = GripGesture:new({
         name = "Grenade Gesture (RH)",
         gripGesture = motionControllers.RightGripAction,
-        zone = bodyZones.leftChestZoneRH
+        zone = bodyZones.leftChestZoneRH,
+        noThrowDefer = true -- draw + throw in one motion: fires on the press, the grip release is the throw
     })
 
     local inventoryGestureLH = GripGesture:new({
@@ -184,7 +196,7 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
     -- for the PTM manual reload mag-grab. Zone still evaluates (leftHipZoneLH.isActive).
     -- meleeWeaponGestureLH:SetExecutionCallback(createKeyPresExecutionCB('1', 'meleeWeapon'))
     boltActionGestureRH:SetExecutionCallback(createKeyPresExecutionCB('6', 'boltAction'))
-    grenadeGestureRH:SetExecutionCallback(createKeyPresExecutionCB('5', 'grenade'))
+    grenadeGestureRH:SetExecutionCallback(withThrowDraw(createKeyPresExecutionCB('5', 'grenade'), 1))
 
     inventoryGestureLH:SetExecutionCallback(createKeyPresExecutionCB('I', 'inventory'))
     -- dpadLeftGestureLH:SetExecutionCallback(createKeyPresExecutionCB('D'))

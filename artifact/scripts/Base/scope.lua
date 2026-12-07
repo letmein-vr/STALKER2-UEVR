@@ -21,6 +21,7 @@ local lastLevelChangeTime = os.clock()  -- Reset on every level change; see leve
 local widget3d_blendmode_set = false
 
 local function diag(_) end  -- diagnostic logging removed
+local EMPTY_PROFILE = {} -- read-only "no per-scope profile" (update_scope_state used to allocate one per frame)
 -- Scope camera lifecycle log (2026-10-17): one line per create / destroy with the reason, to find why a single
 -- scope raise created and destroyed extra cameras. print() never reaches log.txt on this build; log_info does.
 local function scc_log(msg)
@@ -217,6 +218,7 @@ function ScopeController:get_render_target(world)
 end
 
 function ScopeController:spawn_scope_plane(world, owner, pos, rt)
+    self:invalidate_vis_cache() -- a new component: the write-on-change visibility must write it
     -- Force load the Cylinder asset if it's not already in memory
     pcall(function() uevrUtils.getLoadedAsset("StaticMesh /Engine/BasicShapes/Cylinder.Cylinder") end)
 
@@ -258,6 +260,7 @@ end
 -- Spawn a red dot sphere and attach it to the current scope mesh.
 -- Position and scale are updated every frame from Config sliders.
 function ScopeController:spawn_pip_reticule()
+    self:invalidate_vis_cache() -- a new component: the write-on-change visibility must write it
     if not utils.validate_object(self.scope_mesh) then
         print("[PipReticule] Scope mesh not ready")
         return
@@ -723,6 +726,7 @@ local function setpp(obj, name, value)
 end
 
 function ScopeController:spawn_scene_capture_component(world, owner, pos, fov, rt)
+    self:invalidate_vis_cache() -- a new component: the write-on-change visibility must write it
     diag("[Scope-Diag] spawn_scene_capture_component: ENTER")
     -- Use uevrUtils.createSceneCaptureComponent - stable uevr.api path, no D3D12 crash.
     -- Old code used scope_actor:AddComponentByClass which triggered pipeline recompilations.
@@ -1153,22 +1157,39 @@ end
 function ScopeController:update_glass_picture(active)
     local list = self.glass_pic_dmis
     if Config.pipOnGlass == false or list == nil or #list == 0 then return false end
-    local live = {}
+    -- 2026-12-06: no new table / format string per frame - the list is only rebuilt when an entry died, and the
+    -- "what was applied" key is kept as plain fields (glass_pic_key = nil still forces a re-apply).
+    local liveCount, allLive = 0, true
     for _, e in ipairs(list) do
-        if utils.validate_object(e.mesh) and utils.validate_object(e.dmi) then live[#live + 1] = e end
+        if utils.validate_object(e.mesh) and utils.validate_object(e.dmi) then
+            liveCount = liveCount + 1
+        else
+            allLive = false
+        end
     end
-    if #live == 0 then
+    if liveCount == 0 then
         self.glass_pic_dmis = nil
         return false
     end
-    self.glass_pic_dmis = live
+    local live = list
+    if not allLive then
+        live = {}
+        for _, e in ipairs(list) do
+            if utils.validate_object(e.mesh) and utils.validate_object(e.dmi) then live[#live + 1] = e end
+        end
+        self.glass_pic_dmis = live
+    end
     local rt = utils.validate_object(self.render_target) and self.render_target or nil
     local rt_addr = nil
-    if rt then pcall(function() rt_addr = rt:get_address() end) end
+    if rt then
+        local okA, a = pcall(rt.get_address, rt)
+        if okA then rt_addr = a end
+    end
     local b = active and (tonumber(Config.scopeBrightnessAmplifier) or 1.0) or 0.0
-    local key = string.format("%s|%.4f|%d", tostring(rt_addr), b, #live)
-    if key ~= self.glass_pic_key then
-        self.glass_pic_key = key
+    local bq = math.floor(b * 10000 + 0.5) -- the old key's %.4f resolution
+    if self.glass_pic_key == nil or self.glass_pic_rt ~= rt_addr or self.glass_pic_b ~= bq or self.glass_pic_n ~= #live then
+        self.glass_pic_key = true
+        self.glass_pic_rt, self.glass_pic_b, self.glass_pic_n = rt_addr, bq, #live
         for _, e in ipairs(live) do
             pcall(function()
                 if rt then e.dmi:SetTextureParameterValue("LinearColor", rt) end
@@ -1343,6 +1364,7 @@ end
 
 function ScopeController:attach_components_to_weapon(weapon_mesh)
     if not weapon_mesh then return end
+    self:invalidate_vis_cache() -- this sets the cylinder / capture visibility itself (SetVisibility(false) below)
     if self:is_binoculars(weapon_mesh) then return end -- binoculars have their own module
 
     -- Run the material fix logic first (Decoupled)
@@ -1705,12 +1727,10 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
     glassShown = okGlass and glassShown == true
     if self.scope_plane_component ~= nil then
         local cylinderShown = current_scope_state and not glassShown
-        self.scope_plane_component:SetVisibility(cylinderShown)
-        self.scope_plane_component:SetHiddenInGame(not cylinderShown)
+        self:set_shown_cached("cylinder", self.scope_plane_component, cylinderShown)
     end
     if self.scene_capture_component ~= nil then
-        self.scene_capture_component:SetVisibility(current_scope_state)
-        self.scene_capture_component:SetHiddenInGame(not current_scope_state)
+        self:set_shown_cached("scc", self.scene_capture_component, current_scope_state)
         -- the capture roll follows the picture-on-glass setting (panel changes apply live)
         local roll = self:capture_roll()
         if self.capture_roll_applied ~= nil and self.capture_roll_applied ~= roll then
@@ -1720,40 +1740,87 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
             end)
         end
     end
-    -- Per-scope profile (mesh ASSET name, matches currentScopeName in the Entry.lua UI), only while shown
-    local sProf = {}
+    -- Per-scope profile (mesh ASSET name, matches currentScopeName in the Entry.lua UI), only while shown.
+    -- The asset name is remembered per scope component (2026-12-06: was a closure + FName string every frame).
+    local sProf = EMPTY_PROFILE
     if current_scope_state and self.scope_mesh then
+        local okA, addr = pcall(self.scope_mesh.get_address, self.scope_mesh)
         local sName = nil
-        pcall(function()
-            if self.scope_mesh.SkeletalMesh then
-                sName = uevrUtils.getShortName(self.scope_mesh.SkeletalMesh)
-            elseif self.scope_mesh.StaticMesh then
-                sName = uevrUtils.getShortName(self.scope_mesh.StaticMesh)
-            else
-                sName = uevrUtils.getShortName(self.scope_mesh)
+        if okA and addr ~= nil and addr == self.sprof_name_addr then
+            sName = self.sprof_name
+        else
+            pcall(function()
+                if self.scope_mesh.SkeletalMesh then
+                    sName = uevrUtils.getShortName(self.scope_mesh.SkeletalMesh)
+                elseif self.scope_mesh.StaticMesh then
+                    sName = uevrUtils.getShortName(self.scope_mesh.StaticMesh)
+                else
+                    sName = uevrUtils.getShortName(self.scope_mesh)
+                end
+            end)
+            if okA then
+                self.sprof_name_addr = addr
+                self.sprof_name = sName
             end
-        end)
-        sProf = (sName and Config.scopeProfiles and Config.scopeProfiles[sName]) or {}
+        end
+        sProf = (sName and Config.scopeProfiles and Config.scopeProfiles[sName]) or EMPTY_PROFILE
     end
-    -- PiP reticule dot: show/hide + update offset and scale every frame (identical pattern to reflex UpdateReticulePosition)
+    -- PiP reticule dot: show/hide + offset and scale (identical pattern to reflex UpdateReticulePosition).
+    -- 2026-12-06: written when they change (plus a 1 s safety re-apply) instead of 4 UFunction calls + 2 new
+    -- vector structs every frame.
     if self.pip_reticule_component ~= nil and utils.validate_object(self.pip_reticule_component) then
         local dotShown = current_scope_state
-        self.pip_reticule_component:SetVisibility(dotShown)
-        self.pip_reticule_component:SetHiddenInGame(not dotShown)
+        self:set_shown_cached("pipdot", self.pip_reticule_component, dotShown)
         if dotShown then
             -- Offset (relative to attached scope mesh root)
             local ox = sProf.pipDotOffsetX or Config.pipDotOffsetX or -13.0
             local oy = sProf.pipDotOffsetY or Config.pipDotOffsetY or   0.8
             local oz = sProf.pipDotOffsetZ or Config.pipDotOffsetZ or   8.3
-            self.pip_reticule_component:K2_SetRelativeLocation(
-                uevrUtils.vector(ox, oy, oz), false, self.reusable_hit_result, false)
             -- Scale
             local sx = sProf.pipDotScaleX or Config.pipDotScaleX or 0.000010
             local sy = sProf.pipDotScaleY or Config.pipDotScaleY or 0.0002
             local sz = sProf.pipDotScaleZ or Config.pipDotScaleZ or 0.0002
-            self.pip_reticule_component:SetWorldScale3D(uevrUtils.vector(sx, sy, sz))
+            local d = self.pipdot_applied
+            local now = os.clock()
+            local okP, pAddr = pcall(self.pip_reticule_component.get_address, self.pip_reticule_component)
+            if d == nil or not okP or d.addr ~= pAddr or d.ox ~= ox or d.oy ~= oy or d.oz ~= oz
+               or d.sx ~= sx or d.sy ~= sy or d.sz ~= sz or now - d.at > 1.0 then
+                self.pip_reticule_component:K2_SetRelativeLocation(
+                    uevrUtils.vector(ox, oy, oz), false, self.reusable_hit_result, false)
+                self.pip_reticule_component:SetWorldScale3D(uevrUtils.vector(sx, sy, sz))
+                d = d or {}
+                d.addr, d.ox, d.oy, d.oz, d.sx, d.sy, d.sz, d.at = (okP and pAddr or nil), ox, oy, oz, sx, sy, sz, now
+                self.pipdot_applied = d
+            end
+        else
+            self.pipdot_applied = nil -- re-apply on the next show
         end
     end
+end
+
+-- Write-on-change visibility for the PiP components (2026-12-06): update_scope_state used to issue SetVisibility +
+-- SetHiddenInGame on the cylinder, the capture and the dot EVERY frame while a scoped weapon is held. Keyed on the
+-- component address, re-applied at least once a second as a safety net, and cleared wherever other code in this
+-- file sets these components' visibility itself (spawns, attach_components_to_weapon, Reset).
+function ScopeController:set_shown_cached(slot, comp, shown)
+    local okA, addr = pcall(comp.get_address, comp)
+    if not okA then addr = nil end
+    self.vis_cache = self.vis_cache or {}
+    local c = self.vis_cache[slot]
+    local now = os.clock()
+    if c ~= nil and addr ~= nil and c.addr == addr and c.shown == shown and now - c.at <= 1.0 then return end
+    comp:SetVisibility(shown)
+    comp:SetHiddenInGame(not shown)
+    if c == nil then
+        c = {}
+        self.vis_cache[slot] = c
+    end
+    c.addr, c.shown, c.at = addr, shown, now
+end
+
+function ScopeController:invalidate_vis_cache()
+    self.vis_cache = nil
+    self.pipdot_applied = nil
 end
 
 function ScopeController:GetRelativeLocation(component, point)
@@ -1946,6 +2013,7 @@ function ScopeController:Update(engine)
             self.pipDeferFrames = 0  -- reset PSO defer countdown for new equip cycle
             self.glass_hide_applied = false  -- re-apply glass hide for new scope mesh
             self.scc_capture_state = nil    -- re-arm CaptureEveryFrame dirty-check for new scope
+            self.sprof_name_addr = nil      -- per-scope profile name: look it up again for the new scope
 
             -- Teardown stale PIP components when switching to a scopeless weapon.
             -- Without this, the cylinder and SceneCaptureComponent2D persist from the
@@ -2208,7 +2276,9 @@ function ScopeController:Update(engine)
              end
         else
             -- Low frequency check (every 100 frames ~ 1 sec) to catch settings changes (e.g. DLSS toggle)
-            if self.scopeInternalTick % 100 == 0 then
+            -- Not for reflex sights (2026-12-06): the weapon-change block disables this loop for them (it scans
+            -- WeaponData.WeaponMesh, the wrong mesh for reflex sights), but this pulse re-armed it every 100 frames.
+            if not self.is_reflex_sight and self.scopeInternalTick % 100 == 0 then
                 self.material_fix_retry_timer = 2 -- Pulse the fixer briefly
             end
         end
@@ -2231,6 +2301,9 @@ function ScopeController:Update(engine)
 end
 
 function ScopeController:Reset()
+    self:invalidate_vis_cache()
+    self.sprof_name_addr = nil
+    self.sprof_name = nil
     self.scope_actor = utils.destroy_actor(self.scope_actor)
     self:destroy_reticule_actor()
     self.scope_plane_component = nil

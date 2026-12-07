@@ -616,7 +616,7 @@ end
 -- 	end
 -- end)
 local function executeActiveScope(...)
-	uevrUtils.executeUEVRCallbacks("scope_active_change", table.unpack({...}))
+	uevrUtils.executeUEVRCallbacks("scope_active_change", ...)
 end
 
 function M.getScopeCount()
@@ -1146,9 +1146,11 @@ uevrUtils.registerOnPreInputGetStateCallback(function(retval, user_index, state)
 	end
 end, 11)
 
-function on_post_engine_tick(engine, delta)
+-- Registered callback, not the global on_post_engine_tick: a global is shared by every script, so any other
+-- definition of it silently replaced this one (or was replaced by it).
+uevrUtils.registerPostEngineTickCallback(function(engine, delta)
 	--if not M.hasActiveScope() then return end
 	M.updateScopes(delta)
-end
+end)
 
 return M

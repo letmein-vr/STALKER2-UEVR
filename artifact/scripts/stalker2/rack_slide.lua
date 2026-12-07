@@ -441,8 +441,13 @@ function M.learnTick(delta, triggerHeld, reloading, idle, weaponMesh)
         nextSaveAt = now + SAVE_EVERY_S
         learnDirty = false
         pcall(function()
-            Config:markDirty()
-            Config:save()
+            -- gameplay: deferred write (next menu / level change) when CONFIG.lua offers it
+            if Config.requestSave then
+                Config:requestSave()
+            else
+                Config:markDirty()
+                Config:save()
+            end
         end)
     end
 end
