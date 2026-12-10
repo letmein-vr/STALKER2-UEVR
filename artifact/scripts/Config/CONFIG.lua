@@ -235,6 +235,38 @@ Config = {
         log      = false,   -- trace swings / montages into log.txt (luakey echo channel)
     },
 
+    -- VR selection wheel (stalker2/vr_wheel.lua): replaces the game's weapon wheel with a ring at the hand
+    -- (UEVR backend UI_Panels quad layer). hand: "left" / "right" (the older "button" / "other" still work).
+    -- panel*: offset from the controller (forward / right / up, cm) and width (cm). moveCm: hand
+    -- movement that hovers an entry.
+    -- VR selection wheel weapon names by icon id ({ ak74 = "AKM-74S" }): overrides / adds to the names built into
+    -- stalker2/vr_wheel.lua (WEAPON_NAMES). Edit in settings.json; ids are lower case (T_inv_w_<id>_body).
+    vrWheelNames = {},
+
+    vrWheel = {
+        enabled = true,
+        debugLog = false, -- true: write data/vr_wheel_log.txt
+        hand = "left",            -- "left" / "right" (main config panel)
+        moveCm = 0.708,
+        outerCm = 2.676,
+        panelForwardCm = 3.375,
+        panelRightCm = 0.0,
+        panelUpCm = -5.406,
+        panelWidthCm = 35.084,
+        -- separator circles between / around the rings, 0..255 each
+        circleR = 255,
+        circleG = 255,
+        circleB = 0,
+        circleA = 110,
+        -- per-icon size multipliers (dev panel sliders, 0.5..1.6)
+        iconScale = {
+            sidearm = 1.426, primary = 1.6, secondary = 1.6, knife = 1.017, grenade = 0.665, bolt = 0.67,
+            quick1 = 1.0, quick2 = 1.0, quick3 = 1.0, quick4 = 1.0,
+            flashlight = 1.0, nvg = 1.0, detector = 1.0, binoculars = 1.0, launcher = 1.0, unarmed = 1.0,
+            guitar = 1.0, fire = 0.565, ammo = 1.6,
+        },
+    },
+
     -- Equipped items shown on the body (stalker2/body_items.lua): each slot's item sits at the centre of its
     -- gesture zone plus location (X forward, Y right, Z up, cm) / rotation (pitch, yaw, roll) / scale.
     -- "mesh" is learned when the item is drawn and saved here; do not edit by hand.
@@ -467,7 +499,7 @@ function Config:update_from_table(tbl)
 		if self[k] ~= nil then
 			-- rackLearned (rack_slide.lua, per weapon rig): its default is {}, so the nested-table branch below
 			-- dropped every saved weapon on load and the rack relearned from scratch each session.
-			if (k == "weaponProfiles" or k == "montageAttachmentList" or k == "scopeProfiles" or k == "attachmentProfiles" or k == "redDotProfiles" or k == "pickupItemProfiles" or k == "bodyZoneOverrides" or k == "rackLearned") and type(v) == "table" then
+			if (k == "weaponProfiles" or k == "montageAttachmentList" or k == "scopeProfiles" or k == "attachmentProfiles" or k == "redDotProfiles" or k == "pickupItemProfiles" or k == "bodyZoneOverrides" or k == "rackLearned" or k == "vrWheelNames") and type(v) == "table" then
 				-- Dynamic map, allow adding all keys
 				for profile_k, profile_v in pairs(v) do
 					self[k][profile_k] = profile_v

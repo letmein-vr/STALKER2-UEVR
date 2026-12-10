@@ -156,6 +156,28 @@ local function pressNow(gesture, key, token)
     end
 end
 
+-- One complete key tap not tied to a gesture (primer, minimum hold, and for weapon-slot keys the verified
+-- retry). Used by stalker2/vr_wheel.lua.
+function M.sendKey(key)
+    tap(key)
+    watchOutcome(key, true)
+end
+
+-- The key held for holdSeconds (after the primer), e.g. the game's tap-vs-hold quickslot bindings
+-- (IA_QuickSlot2/4: HoldWithActivationDelay, hold threshold 0.5 s). Sticks / triggers stay quiet for the whole
+-- hold, so the game does not switch back to the gamepad and drop the held key.
+function M.sendKeyHeld(key, holdSeconds)
+    local hold = math.max(tonumber(holdSeconds) or 0.8, minHold())
+    sendPrimer()
+    suppressAnalogFor(primeDelay() + hold + SUPPRESS_MARGIN)
+    uevrUtils.setTimeout(math.ceil(primeDelay() * 1000) + 1, function()
+        gameState:SendKeyDown(key)
+        uevrUtils.setTimeout(math.ceil(hold * 1000) + 1, function()
+            gameState:SendKeyUp(key)
+        end)
+    end)
+end
+
 -- key: luakey key name ('L', '3', "0x1B" ...). gesture_config_key: optional Config.gestures flag.
 function M.createKeyPressCB(key, gesture_config_key)
     return function(gesture, context)

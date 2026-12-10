@@ -30,6 +30,7 @@ local gestureKeys = require("stalker2.gesturekeys") -- analog quiet window while
 local knifeMelee = require("stalker2.knife_melee") -- physical knife swings -> RT, sped-up melee montage
 local physicalThrow = require("stalker2.physical_throw") -- grenades / bolts: hold RT, swing, release
 local bodyItems = require("stalker2.body_items") -- equipped sidearm / detector shown at their body zones
+local vrWheel = require("stalker2.vr_wheel") -- VR selection wheel (phase 1: hidden vanilla wheel + data log)
 local zoneDebug = require("stalker2.zone_debug")
 -- Body gesture zone markers + live tuning. Loaded behind pcall with a stub fallback: it is a
 -- dev tool, so a fault in it must never stop Entry.lua (and with it the whole profile) loading.
@@ -1046,6 +1047,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             motionControllerActors:Invalidate() -- forget (never touch) the old-world actors; Update() respawns them
             bodyZoneDebug.onLevelChange() -- forget (never touch) old-world debug components
             pcall(bodyItems.onLevelChange) -- same for the items shown on the body
+            pcall(vrWheel.onLevelChange) -- and the vanilla wheel / quick panel widgets
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
             pcall(binoculars.onLevelChange) -- same: old-world lens discs/capture are gone with the pawn
             pcall(ptmReload.onLevelChange) -- and the reload montage / proxy mesh caches (/Game assets, freed on loads)
@@ -1092,6 +1094,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 pcall(physicalThrow.on_pre_engine_tick, delta, currentWeaponName)
                 -- Equipped items on the body: learn what is in the hands, show the rest at their zones.
                 pcall(bodyItems.update)
+                -- VR selection wheel: keep the vanilla wheel invisible, read its slots when it opens.
+                pcall(vrWheel.update)
                 -- Weapon variant changed while held (M860 bigmag / tube - late attach, inventory swap):
                 -- its own proxy hand offsets. A compare per tick; nil for normal weapons.
                 pcall(syncProxyVariant)
@@ -2328,6 +2332,10 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
     end
 
     gamepadState:Update(state)
+
+    -- VR selection wheel: the final pad state (LB = the game's wheel button after the remap above).
+    -- Must stay LAST: while the wheel is held it takes every input except LB away from the game.
+    pcall(vrWheel.on_xinput_get_state, state)
 end)
 
 uevr.sdk.callbacks.on_script_reset(function()
@@ -2346,6 +2354,7 @@ uevr.sdk.callbacks.on_script_reset(function()
     pcall(knifeMelee.reset)
     pcall(physicalThrow.reset)
     pcall(bodyItems.destroy)
+    pcall(vrWheel.destroy) -- flat wheel opacity back to 1
 end)
 
 -- Load config at script init
@@ -2752,6 +2761,37 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
         Config.knifeMelee = km
         local kmChanged, kmNew = imgui.checkbox("Physical Knife Melee (swing right hand = attack)", km.enabled ~= false)
         if kmChanged then km.enabled = kmNew; changed = true end
+    end
+
+    -- VR selection wheel on/off (same setting as Debug Dev Config > "VR Selection Wheel" > Enabled) and, while it is
+    -- on, the player options (2026-12-10): hand, size, hand movement, circle colour. Same Config.vrWheel keys as the
+    -- dev tree (which keeps the placement offsets and icon sizes).
+    do
+        local vw = Config.vrWheel or {}
+        Config.vrWheel = vw
+        local vwChanged, vwNew = imgui.checkbox("VR Selection Wheel (hold left trigger; off = the game's own wheel)##vrWheelMain", vw.enabled ~= false)
+        if vwChanged then vw.enabled = vwNew; changed = true end
+        if vw.enabled ~= false then
+            imgui.indent(20)
+            local handChanged, handIdx = imgui.combo("Open at##vrWheelMain", vrWheel.wheelHand() + 1, { "Left hand", "Right hand" })
+            if handChanged then vw.hand = handIdx == 2 and "right" or "left"; changed = true end
+            local function f(label, key, default, lo, hi)
+                local c, v = imgui.slider_float(label .. "##vrWheelMain", tonumber(vw[key]) or default, lo, hi)
+                if c then vw[key] = v; changed = true end
+            end
+            local function i(label, key, default)
+                local c, v = imgui.slider_int(label .. "##vrWheelMain", math.floor((tonumber(vw[key]) or default) + 0.5), 0, 255)
+                if c then vw[key] = v; changed = true end
+            end
+            f("Wheel size (cm)", "panelWidthCm", 35.3, 10.0, 80.0)
+            f("Hand movement to select (cm)", "moveCm", 0.71, 0.3, 10.0)
+            f("Hand movement for the outer ring (cm)", "outerCm", 2.68, 1.0, 25.0)
+            i("Circle red", "circleR", 255)
+            i("Circle green", "circleG", 255)
+            i("Circle blue", "circleB", 0)
+            i("Circle opacity", "circleA", 110)
+            imgui.unindent(20)
+        end
     end
 
     local hapticChanged, newHaptic = imgui.checkbox("Haptic Feedback (Gestures)", Config.hapticFeedback)
@@ -3328,6 +3368,56 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             imgui.text("Trigger = overarm throw, right grip = underarm throw. Release with the hand still = nothing thrown.")
             -- extra tuning owned by stalker2/physical_throw.lua (optional: absent in older versions of the module)
             if physicalThrow.drawExtraTuningUI then physicalThrow.drawExtraTuningUI() end
+            imgui.tree_pop()
+        end
+
+        -- VR selection wheel (stalker2/vr_wheel.lua): placement / size apply live (read every tick).
+        if imgui.tree_node("VR Selection Wheel") then
+            local vw = Config.vrWheel or {}
+            Config.vrWheel = vw
+            local function vwSlider(label, key, default, lo, hi)
+                local c, v = imgui.slider_float(label, tonumber(vw[key]) or default, lo, hi)
+                if c then vw[key] = v; changed = true end
+            end
+            local enChanged, enNew = imgui.checkbox("Enabled (off = the game's own wheel)##vrWheel", vw.enabled ~= false)
+            if enChanged then vw.enabled = enNew; changed = true end
+            local pvChanged, pvNew = imgui.checkbox("Preview on the hand (for tuning; follows the hand)##vrWheel", vrWheel.isPreview())
+            if pvChanged then vrWheel.setPreview(pvNew) end
+            if not vrWheel.hasData() then imgui.text("Open the wheel once in game first - the preview shows its last contents.") end
+            local ohChanged, ohIdx = imgui.combo("Open at##vrWheel", vrWheel.wheelHand() + 1, { "Left hand", "Right hand" })
+            if ohChanged then vw.hand = ohIdx == 2 and "right" or "left"; changed = true end
+            vwSlider("Size: width (cm)", "panelWidthCm", 35.3, 10.0, 80.0)
+            vwSlider("Forward from the controller (cm)", "panelForwardCm", 6.0, -30.0, 40.0)
+            vwSlider("Right of the controller (cm)", "panelRightCm", 0.0, -40.0, 40.0)
+            vwSlider("Up from the controller (cm)", "panelUpCm", 4.0, -30.0, 40.0)
+            vwSlider("Hand movement to select (cm)", "moveCm", 0.71, 0.3, 10.0)
+            vwSlider("Hand movement for the outer ring (cm)", "outerCm", 2.68, 1.0, 25.0)
+            imgui.text("Circle colour (0-255; shows live in the preview / open wheel)")
+            vwSlider("Circle red", "circleR", 255, 0, 255)
+            vwSlider("Circle green", "circleG", 255, 0, 255)
+            vwSlider("Circle blue", "circleB", 0, 0, 255)
+            vwSlider("Circle opacity", "circleA", 110, 0, 255)
+            if imgui.tree_node("Icon sizes (x, live)##vrWheel") then
+                if type(vw.iconScale) ~= "table" then vw.iconScale = {} end
+                local sc = vw.iconScale
+                local ICONS = {
+                    { "sidearm", "Sidearm", 1.3 }, { "primary", "Primary", 1.3 }, { "secondary", "Secondary", 1.3 },
+                    { "knife", "Knife", 1.0 }, { "grenade", "Grenade", 1.0 }, { "bolt", "Bolt", 1.0 },
+                    { "quick1", "Quickslot 1", 1.0 }, { "quick2", "Quickslot 2", 1.0 },
+                    { "quick3", "Quickslot 3", 1.0 }, { "quick4", "Quickslot 4", 1.0 },
+                    { "flashlight", "Flashlight", 1.0 }, { "nvg", "Night vision", 1.0 }, { "detector", "Detector", 1.0 },
+                    { "binoculars", "Binoculars", 1.0 }, { "launcher", "Grenade launcher", 1.0 },
+                    { "unarmed", "Bare hands", 1.0 }, { "guitar", "Guitar", 1.0 },
+                    { "fire", "Fire mode", 1.0 }, { "ammo", "Ammo type", 1.0 },
+                }
+                for _, it in ipairs(ICONS) do
+                    local c, v = imgui.slider_float(it[2] .. "##vwIcon_" .. it[1], tonumber(sc[it[1]]) or it[3], 0.5, 1.6)
+                    if c then sc[it[1]] = v; changed = true end
+                end
+                imgui.tree_pop()
+            end
+            local lgChanged, lgNew = imgui.checkbox("Write data/vr_wheel_log.txt##vrWheel", vw.debugLog == true)
+            if lgChanged then vw.debugLog = lgNew; changed = true end
             imgui.tree_pop()
         end
 

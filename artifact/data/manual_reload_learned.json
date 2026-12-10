@@ -7524,6 +7524,122 @@
    "rig": "SK_dnipro",
    "version": 1
   },
+  "MG_fp_dnipro_reload_paired_aux_tactical": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -6.156,
+     32.634,
+     6.801
+    ],
+    "jnt_l_hand_index_02": [
+     -4.58,
+     57.12,
+     -0.001
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     2.131,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.027,
+     40.467,
+     4.334
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     55.744,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     -9.694,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     3.632,
+     28.819,
+     -0.688
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     69.878,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     -9.028,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     2.024,
+     43.977,
+     2.61
+    ],
+    "jnt_l_hand_ring_02": [
+     3.718,
+     53.208,
+     -1.869
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     -9.373,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -38.417,
+     29.381,
+     -100.279
+    ],
+    "jnt_l_hand_thumb_02": [
+     -1.88,
+     18.15,
+     5.435
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     46.034,
+     0.0
+    ]
+   },
+   "frames": 65,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.380384,
+      "x": 0.186911,
+      "y": 0.548626,
+      "z": -0.72068
+     },
+     "t": {
+      "x": 0.725,
+      "y": -3.961,
+      "z": -17.032
+     }
+    },
+    "gripT": 1.445,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_dnipro/SM_ar_dni_twinmag_full.SM_ar_dni_twinmag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.166,
+    "t1": 1.752,
+    "travel": 22.268
+   },
+   "montage": "MG_fp_dnipro_reload_paired_aux_tactical",
+   "rig": "SK_dnipro",
+   "version": 1
+  },
   "MG_fp_dnipro_reload_paired_tactical": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -11990,6 +12106,122 @@
     "travel": 31.731
    },
    "montage": "MG_fp_kharod_reload",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_paired": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     4.458,
+     -5.252,
+     20.257
+    ],
+    "jnt_l_hand_index_02": [
+     5.989,
+     52.513,
+     -1.906
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     30.662,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.521,
+     13.054,
+     11.822
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     53.384,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     29.949,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     4.401,
+     22.568,
+     6.927
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     18.74,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.796,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     3.69,
+     19.837,
+     8.31
+    ],
+    "jnt_l_hand_ring_02": [
+     5.514,
+     44.972,
+     -4.622
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     29.689,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -48.911,
+     47.842,
+     -131.237
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.039,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     36.699,
+     0.0
+    ]
+   },
+   "frames": 87,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.258108,
+      "x": -0.943941,
+      "y": 0.178576,
+      "z": -0.102237
+     },
+     "t": {
+      "x": 7.965,
+      "y": -6.969,
+      "z": 4.382
+     }
+    },
+    "gripT": 1.695,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.562,
+    "t1": 1.86,
+    "travel": 19.698
+   },
+   "montage": "MG_fp_kharod_reload_paired",
    "rig": "SK_kharod000",
    "version": 1
   },

@@ -441,8 +441,14 @@ local droppingProxy = nil
 local heldProxy     = nil
 local shellProxy    = nil        -- isTubeFed only: the single shell currently held in STATE_SHELL_HOLD
 local magMeshes     = {}
-local dropVelocity  = 0          -- cm/s, kinematic drop speed accumulator
-local dropProxyReady = false     -- true once initial world-location has been set
+-- Physical mag drop (2026-12-10): the empty mag of an empty (auto) reload first slides out of the magwell along
+-- the weapon's insert axis (physDrop.slide, set on droppingProxy), then both that mag and a mag let go of from the
+-- hand (tactical) become the game's own EjectedMagazine physics actor. See spawnPhysicsMag.
+-- physDrop.slide = {pending, profile, weaponAddr, fromLoc, q, axis, elapsed}; physDrop.samples = recent world
+-- positions of the mag being let go of {t, x, y, z}. One table: this file is at Lua's 200-locals limit.
+-- fallVelocity (cm/s) / fallReady: the scripted straight-down fall (fallback drop only)
+local physDrop = {slide = nil, samples = {}, fallVelocity = 0, fallReady = false}
+local feedRoundWasVisible = {}  -- [address] = visibility of the weapon's feed round (jnt_bullet) before the reload hid it
 local leftHandComp  = nil
 local activeProfile = nil
 
@@ -878,6 +884,36 @@ local function setMagMeshesHidden(meshes, hidden, weaponMesh)
             if a then live[a] = child end
         end
     end)
+    -- The rounds in the receiver (2026-12-10, M160): box-mag weapons carry the top round (SM_wpn_m160_SM_bullet
+    -- on bone "jnt_bullet") and the casing (SM_wpn_m160_SM_bullet_shell on "jnt_bullet_shell") as their own
+    -- children, not on the mag. The native reload / fire animations move those bones; ours pauses the weapon at
+    -- its idle pose, where both sit inside the receiver - hidden by the gun body until the mag is out, then seen
+    -- through the empty magwell (reported: "bullet mesh visible in the magwell"; hiding the casing removed it).
+    -- They hide with the mags and get back exactly the visibility they had before. Not tube-fed / Rhino: their
+    -- rounds ARE the meshes in the list.
+    local p = activeProfile
+    if not (p and (p.isTubeFed or (p.id and string.find(string.lower(p.id), "sk_rhino", 1, true)))) then
+        for addr, child in pairs(live) do
+            pcall(function()
+                local socket = string.lower(child.AttachSocketName:to_string())
+                if socket ~= "jnt_bullet" and socket ~= "jnt_bullet_shell" then return end
+                local name = string.lower(child:get_full_name())
+                if hidden then
+                    if feedRoundWasVisible[addr] == nil then
+                        feedRoundWasVisible[addr] = child.bVisible == true and child.bHiddenInGame ~= true
+                        diag("receiver round hidden with the mag: %s", name:match("[^.]+$") or name)
+                    end
+                    child:SetVisibility(false, false)
+                    child:SetHiddenInGame(true, false)
+                elseif feedRoundWasVisible[addr] ~= nil then
+                    local was = feedRoundWasVisible[addr]
+                    feedRoundWasVisible[addr] = nil
+                    child:SetVisibility(was, false)
+                    child:SetHiddenInGame(not was, false)
+                end
+            end)
+        end
+    end
     for _, entry in ipairs(meshes) do
         local mesh = live[entry.addr]
         if mesh ~= nil then
@@ -1247,8 +1283,98 @@ uevrUtils.registerPostCalculateStereoViewCallback(function(device, view_index)
     if ejectHideUntil > 0 then hideNewEjectedMagazine() end
 end)
 
+-- ---------------------------------------------------------------------------
+-- Physical mag drop (2026-12-10, requested: "slides out a bit, then drops to the floor naturally at the correct
+-- angles"). The mag we let go of is handed to the game's own EjectedMagazine actor (the same physics mag the game
+-- drops in flat play: StaticMeshComponent root, collision profile "EjectedMagazine", CCD, hit events, a
+-- PhysicsSoundsComponent for the clatter). Spawned at the proxy's world transform with the mag's velocity at the
+-- moment it is let go of; the game removes it after physDrop.LIFESPAN_S. Mag meshes carry a convex collision
+-- body (checked: SM_pt_udp_mag_empty, SM_ar_dnipro ... mag_empty), so they simulate.
+-- ---------------------------------------------------------------------------
+physDrop.LIFESPAN_S = 15.0
+physDrop.MAX_SPEED  = 900.0   -- cm/s: a hard flick of the wrist, not a launch from a tracking glitch
+physDrop.SPIN_DEG   = 45.0    -- deg/s random tumble so it doesn't fall like a brick
+physDrop.VEL_WINDOW_S        = 0.06    -- velocity = displacement over the last ~60 ms
+
+function physDrop.clearVelocity() physDrop.samples = {} end
+
+-- call once per tick with the mag's current world location
+function physDrop.sampleVelocity(proxy)
+    local now = os.clock()
+    pcall(function()
+        local l = proxy:K2_GetComponentLocation()
+        physDrop.samples[#physDrop.samples + 1] = {t = now, x = l.X, y = l.Y, z = l.Z}
+    end)
+    while #physDrop.samples > 1 and now - physDrop.samples[1].t > 0.25 do table.remove(physDrop.samples, 1) end
+end
+
+function physDrop.estimateVelocity()
+    local n = #physDrop.samples
+    if n < 2 then return {X = 0, Y = 0, Z = 0} end
+    local last = physDrop.samples[n]
+    local first = physDrop.samples[1]
+    for i = n - 1, 1, -1 do
+        first = physDrop.samples[i]
+        if last.t - first.t >= physDrop.VEL_WINDOW_S then break end
+    end
+    local dt = last.t - first.t
+    if dt < 1e-3 then return {X = 0, Y = 0, Z = 0} end
+    local v = {X = (last.x - first.x) / dt, Y = (last.y - first.y) / dt, Z = (last.z - first.z) / dt}
+    local s = math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
+    if s > physDrop.MAX_SPEED then
+        local k = physDrop.MAX_SPEED / s
+        v.X, v.Y, v.Z = v.X * k, v.Y * k, v.Z * k
+    end
+    return v
+end
+
+-- Returns true when the physics mag is in the world (the caller then destroys its proxy).
+function physDrop.spawnPhysicsMag(proxy, pawn, vel)
+    if not isAlive(proxy) or pawn == nil then return false end
+    local actor = nil
+    local ok, err = pcall(function()
+        physDrop.cls = physDrop.cls or uevr.api:find_uobject(EJECTED_MAG_CLASS)
+        if physDrop.statics == nil then
+            local gs = uevr.api:find_uobject("Class /Script/Engine.GameplayStatics")
+            physDrop.statics = gs and gs:get_class_default_object() or nil
+        end
+        if physDrop.cls == nil or physDrop.statics == nil then error("EjectedMagazine / GameplayStatics not found") end
+        local mesh = proxy.StaticMesh
+        if mesh == nil then error("proxy has no mesh") end
+        local loc = proxy:K2_GetComponentLocation()
+        local rot = proxy:K2_GetComponentRotation()
+        local tr = uevrUtils.get_transform({X = loc.X, Y = loc.Y, Z = loc.Z})
+        -- 1 = AlwaysSpawn (it starts inside the weapon / hand), 1 = MultiplyWithRoot scale
+        actor = physDrop.statics:BeginDeferredActorSpawnFromClass(pawn, physDrop.cls, tr, 1, nil, 1)
+        if actor == nil then error("spawn returned nil") end
+        local addr = objAddr(actor)
+        if addr then ejectKnown[addr] = true end   -- never hidden as "the game's second mag"
+        physDrop.statics:FinishSpawningActor(actor, tr, 1)
+        local comp = actor.MeshComponent
+        if comp == nil then error("no MeshComponent") end
+        comp:SetStaticMesh(mesh)
+        actor:K2_SetActorLocationAndRotation(uevrUtils.vector(loc.X, loc.Y, loc.Z),
+            uevrUtils.rotator(rot.Pitch, rot.Yaw, rot.Roll), false, reusable_hit_result, true)
+        comp:SetSimulatePhysics(true)
+        local none = uevrUtils.fname_from_string("None")
+        comp:SetPhysicsLinearVelocity(uevrUtils.vector(vel.X, vel.Y, vel.Z), false, none)
+        local function rnd() return (math.random() * 2 - 1) * physDrop.SPIN_DEG end
+        pcall(function() comp:SetPhysicsAngularVelocityInDegrees(uevrUtils.vector(rnd(), rnd(), rnd()), false, none) end)
+        actor:SetLifeSpan(physDrop.LIFESPAN_S)
+    end)
+    if not ok then
+        print("[Reload] Physical mag drop failed, falling back to the scripted drop: " .. tostring(err))
+        if actor ~= nil then pcall(function() actor:K2_DestroyActor() end) end
+        return false
+    end
+    diag("physics mag dropped, velocity %.0f %.0f %.0f", vel.X, vel.Y, vel.Z)
+    return true
+end
+
 local function doAbort(pawn, weaponMesh)
     dropPreviewMag()   -- dev preview mag
+    physDrop.slide = nil
+    physDrop.clearVelocity()
     if ejectProxy    then ejectProxy    = destroyProxy(ejectProxy,    pawn) end
     if droppingProxy then droppingProxy = destroyProxy(droppingProxy, pawn) end
     if heldProxy     then heldProxy     = destroyProxy(heldProxy,     pawn) end
@@ -1297,8 +1423,8 @@ local function doAbort(pawn, weaponMesh)
     end
     charAnimResetArmed   = false
     weaponAnimResetArmed = false
-    dropVelocity   = 0
-    dropProxyReady = false
+    physDrop.fallVelocity   = 0
+    physDrop.fallReady = false
     -- The traceback is built only for the diagnostics, and only where the UEVR build provides Lua's debug library: the
     -- shipped build (UEVR.zip, backend feb07446) has no global `debug`, so building it unconditionally threw here,
     -- before the state below was reset, and left the reload half-active (fire / left grip blocked). Player log 2026-11-23.
@@ -1367,9 +1493,12 @@ function M.onLevelChange()
     -- touched (old-world components; proxyGen also keeps destroyProxy off any that are still referenced).
     proxyGen = proxyGen + 1
     ejectProxy, droppingProxy, heldProxy, shellProxy = nil, nil, nil, nil
+    physDrop.slide = nil
+    physDrop.samples = {}
     insertGlide, awaitClose, grabGlide = nil, nil, nil
     aggregateChildren = {}
     magMeshes = {}
+    feedRoundWasVisible = {}
     magMeshesCurrentlyHidden = false
     cachedWeaponMeshAddr = nil
     currentState = STATE_IDLE
@@ -1384,8 +1513,8 @@ function M.onLevelChange()
     charAnimFastForwardArmed = false
     charAnimResetArmed = false
     weaponAnimResetArmed = false
-    dropVelocity = 0
-    dropProxyReady = false
+    physDrop.fallVelocity = 0
+    physDrop.fallReady = false
     reloadWasEmpty = false
 end
 
@@ -1639,9 +1768,12 @@ function M.init(leftHand, weaponName)
     currentState  = STATE_IDLE
     ejectProxy    = nil
     droppingProxy = nil
+    physDrop.slide = nil
+    physDrop.samples = {}
     heldProxy     = nil
     shellProxy    = nil
     magMeshes     = {}
+    feedRoundWasVisible = {}
     -- NOTE: wasGripHeld and wasGripXinput are intentionally NOT reset here.
     -- If the grip button is physically held at the moment init() fires (e.g. the player
     -- is holding left grip while switching weapons), resetting these to false produces a
@@ -1656,8 +1788,8 @@ function M.init(leftHand, weaponName)
     charAnimResetTime        = 0
     weaponAnimResetArmed     = false
     weaponAnimResetTime      = 0
-    dropVelocity               = 0
-    dropProxyReady           = false
+    physDrop.fallVelocity               = 0
+    physDrop.fallReady           = false
     magMeshesCurrentlyHidden = false
     cachedWeaponMeshAddr     = nil
     spoofingTacticalReload   = false
@@ -1791,11 +1923,24 @@ function M.getProxyVariant()
     return p.proxyVariant
 end
 
+-- The next native reload that starts within `seconds` plays as the game's own reload, not caught: the VR
+-- selection wheel's ammo-type change (stalker2/vr_wheel.lua) reloads with the new ammo by itself
+-- (2026-12-08). One reload only.
+local nativeReloadAllowedUntil = 0
+function M.allowNextNativeReload(seconds)
+    nativeReloadAllowedUntil = os.clock() + (tonumber(seconds) or 5)
+end
+
 -- tryInterceptReload: auto empty-clip path.
 -- Pauses anims, ejects empty proxy immediately (no grip required),
 -- enters STATE_DROPPING_EMPTY.
 function M.tryInterceptReload(charMontage, montageName)
     if not enabled then return end
+    if os.clock() < nativeReloadAllowedUntil and currentState == STATE_IDLE then
+        nativeReloadAllowedUntil = 0
+        print("[Reload] Native reload allowed (selection wheel ammo change): " .. tostring(montageName))
+        return
+    end
     -- same expiry as on_xinput_get_state, in case no poll ran since (a spoof older than that is not this reload)
     if forceNativeReloadTicks == 0 and (spoofingTacticalReload or tubeFedSpoofPending)
        and os.clock() - spoofAt > SPOOF_EXPIRE_S then
@@ -1966,13 +2111,16 @@ function M.tryInterceptReload(charMontage, montageName)
             print("[Reload][" .. p.id .. "] Tactical proxy spawned and attached to left hand.")
         else
             droppingProxy   = proxy
-            dropVelocity    = 0
-            dropProxyReady  = false
+            physDrop.fallVelocity    = 0
+            physDrop.fallReady  = false
             local magLoc = magReload.getMagBoxLocation()
             if magLoc then
                 pcall(function() proxy:K2_SetWorldLocation(magLoc, false, reusable_hit_result, true) end)
-                dropProxyReady = true
+                physDrop.fallReady = true
             end
+            -- slide it out of the magwell first (startEjectSlide, next tick); the magbox spot above is the fallback
+            physDrop.slide = {pending = true, profile = p, weaponAddr = objAddr(wm)}
+            physDrop.clearVelocity()
             print("[Reload][" .. p.id .. "] Auto-eject proxy spawned. Advancing to STATE_DROPPING_EMPTY.")
         end
     else
@@ -2763,6 +2911,85 @@ local function writeProxyRelative(proxy, loc, q)
         uevrUtils.vector(loc.x, loc.y, loc.z), uevrUtils.rotator(rp, ry, rr), false, {}, false)
 end
 
+-- Empty-reload eject slide (2026-12-10): the dropped mag starts exactly where the real mag sits (its socket +
+-- relative transform, like the insert glide's seat) and slides out along the insert axis - the same axis the
+-- fresh mag glides in on, so a per-weapon ptmInsertAxis tunes both; it points OUT of the magwell. It follows the
+-- gun while sliding (attached to the weapon), accelerating like a mag let go of; then spawnPhysicsMag takes over
+-- with the velocity it had (slide + gun motion). Gun held sideways -> slides out sideways, then falls.
+physDrop.SLIDE_CM     = 6.0
+physDrop.SLIDE_TIME_S = 0.12
+
+function physDrop.startEjectSlide(weaponMesh)
+    local s = physDrop.slide
+    s.pending = false
+    local p = s.profile
+    local proxy = droppingProxy
+    local ok, err = pcall(function()
+        if p == nil or p.seatOnSocket or p.isTubeFed then error("no box mag on this weapon") end
+        if objAddr(weaponMesh) ~= s.weaponAddr then error("weapon changed") end
+        local child = findInsertTarget(weaponMesh, p)
+        if child == nil then error("no live mag mesh") end
+        local socket = child.AttachSocketName
+        local rl, rr = child.RelativeLocation, child.RelativeRotation
+        s.fromLoc = {x = rl.X, y = rl.Y, z = rl.Z}
+        s.q = quat.fromRotator(rr.Pitch, rr.Yaw, rr.Roll)
+        -- insert axis: weapon component space -> world -> socket space (same as beginInsertGlide)
+        local ax, ay, az = getInsertAxis(p)
+        local wr = weaponMesh:K2_GetComponentRotation()
+        local sr = weaponMesh:GetSocketRotation(socket)
+        local axWorld = quat.rotate(quat.fromRotator(wr.Pitch, wr.Yaw, wr.Roll), ax, ay, az)
+        s.axis = quat.rotate(quat.inv(quat.fromRotator(sr.Pitch, sr.Yaw, sr.Roll)), axWorld.x, axWorld.y, axWorld.z)
+        -- KeepRelative: the seated pose is written right after
+        proxy:K2_AttachToComponent(weaponMesh, socket, 0, 0, 0, false)
+        writeProxyRelative(proxy, s.fromLoc, s.q)
+        s.elapsed = 0
+    end)
+    if not ok then
+        print("[Reload] Eject slide skipped, dropping from the mag box: " .. tostring(err))
+        physDrop.slide = nil
+    end
+end
+
+-- Hands the mag to physics; false = it stays a scripted proxy (the caller's fallback fall runs).
+function physDrop.releaseDroppingMagToPhysics(pawn)
+    local proxy = droppingProxy
+    local vel = physDrop.estimateVelocity()
+    physDrop.clearVelocity()
+    if physDrop.spawnPhysicsMag(proxy, pawn, vel) then
+        droppingProxy  = destroyProxy(proxy, pawn)
+        droppingProxy  = nil
+        physDrop.fallReady = false
+        currentState   = STATE_DROPPED
+        print("[Reload] Ejected mag handed to physics - STATE_DROPPED.")
+        return true
+    end
+    -- fallback: the old straight-down fall needs a free component
+    pcall(function() proxy:K2_DetachFromComponent(1, 1, 1, true) end)
+    physDrop.fallVelocity   = 0
+    physDrop.fallReady = true
+    return false
+end
+
+function physDrop.stepEjectSlide(delta, pawn, weaponMesh)
+    local s = physDrop.slide
+    local proxy = droppingProxy
+    if objAddr(weaponMesh) ~= s.weaponAddr then
+        physDrop.slide = nil
+        physDrop.releaseDroppingMagToPhysics(pawn)
+        return
+    end
+    s.elapsed = s.elapsed + (delta or 0)
+    local u = math.min(s.elapsed / physDrop.SLIDE_TIME_S, 1)
+    local d = physDrop.SLIDE_CM * u * u
+    local ok = pcall(writeProxyRelative, proxy,
+        {x = s.fromLoc.x + s.axis.x * d, y = s.fromLoc.y + s.axis.y * d, z = s.fromLoc.z + s.axis.z * d}, s.q)
+    physDrop.sampleVelocity(proxy)
+    if u >= 1 or not ok then
+        physDrop.slide = nil
+        physDrop.releaseDroppingMagToPhysics(pawn)
+    end
+end
+
 -- shellsPerGrab (TOZ-34 = 2): the extra shells beside the first, attached to it so they move as one unit.
 -- Used by the shell in the hand and by the belt pouch copy. Returns the created components.
 local function addExtraShells(pawn, firstShell, p)
@@ -3292,16 +3519,17 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
 
     -- STATE_EJECT_HOLD: subsequent ticks - wait for grip release, then drop proxy.
     if currentState == STATE_EJECT_HOLD then
+        if isAlive(ejectProxy) then physDrop.sampleVelocity(ejectProxy) end  -- the hand's motion, for the throw
         if gripReleased then
             print("[DBG][EJECT_HOLD] gripReleased - dropping empty proxy -> STATE_DROPPING_EMPTY")
-            if isAlive(ejectProxy) then
-                pcall(function() ejectProxy:K2_DetachFromComponent(1, 1, 1, true) end)
-                droppingProxy = ejectProxy
-                dropVelocity = 0
-                dropProxyReady = true
-            end
+            local proxy = ejectProxy
             ejectProxy    = nil
             currentState  = STATE_DROPPING_EMPTY
+            if isAlive(proxy) then
+                droppingProxy = proxy
+                -- physical drop with the hand's velocity; the scripted fall is the fallback
+                if physDrop.releaseDroppingMagToPhysics(pawn) then return end
+            end
             print("[Reload] Grip released - empty mag dropping to floor. STATE_DROPPING_EMPTY.")
         end
         return
@@ -3314,17 +3542,25 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
     if currentState == STATE_DROPPING_EMPTY then
         if not isAlive(droppingProxy) then
             droppingProxy   = nil
-            dropProxyReady  = false
+            physDrop.fallReady  = false
             currentState    = STATE_DROPPED
             print("[Reload] STATE_DROPPING_EMPTY: proxy gone, advancing to STATE_DROPPED.")
             return
         end
-        dropVelocity = dropVelocity + (DROP_GRAVITY_CM * delta)
+        -- empty reload: slide out of the magwell, then physics (the fall below is the fallback)
+        if physDrop.slide ~= nil then
+            if physDrop.slide.pending then physDrop.startEjectSlide(weaponMesh) end
+            if physDrop.slide ~= nil then
+                physDrop.stepEjectSlide(delta, pawn, weaponMesh)
+                return
+            end
+        end
+        physDrop.fallVelocity = physDrop.fallVelocity + (DROP_GRAVITY_CM * delta)
         local done = false
         pcall(function()
             local loc     = droppingProxy:K2_GetComponentLocation()
             if not loc then return end
-            loc.Z = loc.Z - (dropVelocity * delta)
+            loc.Z = loc.Z - (physDrop.fallVelocity * delta)
             droppingProxy:K2_SetWorldLocation(loc, false, reusable_hit_result, true)
             local pawnLoc = pawn:K2_GetActorLocation()
             if pawnLoc and loc.Z < (pawnLoc.Z - 60) then
@@ -3334,7 +3570,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
         if done then
             droppingProxy  = destroyProxy(droppingProxy, pawn)
             droppingProxy  = nil
-            dropProxyReady = false
+            physDrop.fallReady = false
             currentState   = STATE_DROPPED
             print("[Reload] Ejected mag hit floor - STATE_DROPPED.")
         end
