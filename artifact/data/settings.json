@@ -6024,7 +6024,7 @@
         "circleB": 0.0,
         "circleG": 255,
         "circleR": 255.0,
-        "debugLog": true,
+        "debugLog": false,
         "enabled": false,
         "hand": "left",
         "iconScale": {
