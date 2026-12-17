@@ -1769,6 +1769,18 @@ function M.attachHandToMeshBlended(hand, mesh, socketName, rotationOffset, locat
 	end)
 end
 
+-- One log line when a hand leaves its parent with a scale other than 1 (2026-12-16): that is what mangled the fingers
+-- (see INIT_BONE_SPACE in libs/animation.lua); names the parent that caused it.
+local function logOddHandScale(hand, component)
+	pcall(function()
+		local s = component:K2_GetComponentScale()
+		if math.abs(s.X - 1) < 0.01 and math.abs(s.Y - 1) < 0.01 and math.abs(s.Z - 1) < 0.01 then return end
+		local parent = component.AttachParent
+		uevr.params.functions.log_info(string.format("[Hands] hand %s had scale %.3f, %.3f, %.3f on %s (%s)", tostring(hand),
+			s.X, s.Y, s.Z, parent ~= nil and parent:get_full_name() or "nothing", component.AttachSocketName:to_string()))
+	end)
+end
+
 -- Same result as attachHandToController, but the hand glides from where it currently
 -- is back to its controller base transform over `duration` seconds.
 -- The finger pose / animation state reset happens immediately, as in the instant version.
@@ -1781,6 +1793,7 @@ function M.attachHandToControllerBlended(hand, duration)
 
 	for name, components in pairs(handComponents) do
 		if uevrUtils.getValid(components[hand]) ~= nil then
+			logOddHandScale(hand, components[hand])
 			M.setInitialTransform(hand, name)
 		end
 	end
@@ -1883,6 +1896,7 @@ function M.attachHandToController(hand)
 		local component = components[hand]
 		if uevrUtils.getValid(component) ~= nil then
 			-- Re-attach to controller
+			logOddHandScale(hand, component)
 			controllers.attachComponentToController(hand, component)
 			
 			-- Reset pose to default

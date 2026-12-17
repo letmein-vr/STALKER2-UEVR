@@ -24,6 +24,17 @@
 --   * velocity forced for forceHoldS after the launch (the game ADDS its own impulse a tick or two later);
 --   * a copy of the held item flies from the hand along the throw until the real projectile takes its place.
 --
+-- 2026-12-15 (a player's test log):
+--   * every trace here had silently failed (uevrUtils.getLineTraceHitResult threw on uevrUtils.vector() arguments,
+--     fixed in the library): the flight never stopped at the ground, so a short throw put the real grenade under the
+--     terrain. The flight now bounces off what it hits (restitution / friction) and comes to rest on the floor; the
+--     real projectile takes over at the copy's exact place and velocity, so it rolls on from there;
+--   * the animation speed-up is now throwAnimRate (default 3): at ~20x the game never spawned the underarm grenade
+--     (0 of 14) and dropped a quarter of the overarm ones; at 1x and 3x every throw came out. 20x saved only ~0.1 s;
+--   * the copy tumbles (spinDegS) and the real projectile keeps that spin instead of having it zeroed;
+--   * the grenade in the hand is hidden from the release until the game has thrown it (hideHeldItem), so it leaves
+--     the hand at once instead of staying there while its copy flies.
+--
 -- Game facts (MCP, 2026-10-12):
 --   * thrown objects are native actors spawned by the throw montage: Class /Script/Stalker2.Grenade (root
 --     StaticMeshComponent, GrenadeExplosionComponent, TimeToExplosion) and Class /Script/Stalker2.Bolt
@@ -41,6 +52,7 @@ local plugin      = require("libs/core/plugin")   -- TArray-capable engine calls
 local mc          = require("gestures.motioncontrollergestures")
 local okHaptics, haptics    = pcall(require, "stalker2.haptics")
 local okKeys, gestureKeys   = pcall(require, "stalker2.gesturekeys")
+local okHandsLib, handsLib  = pcall(require, "libs/hands") -- the same instance Entry uses
 
 local M = {}
 
@@ -69,6 +81,15 @@ local READY_WAIT_S      = 3.0     -- "next item ready" tick: give up after this
 local OURS_MAX_DIST     = 150.0   -- cm: an unowned projectile must be this close to the head / hand to be ours
 local FLIGHT_MAX_S      = 3.0
 local PROXY_BOUNDS_CM   = 30.0
+-- the flight (the copy's path, and where the real projectile starts) off the world's surfaces
+local BOUNCE_RESTITUTION = 0.3    -- share of the speed into the surface kept (bounced back)
+local BOUNCE_FRICTION    = 0.6    -- share of the speed along the surface kept
+local REST_SPEED         = 60.0   -- cm/s: slower than this after hitting a floor = lying still
+local MAX_BOUNCES        = 6
+local ITEM_RADIUS        = 4.0    -- cm: the item is kept this far off the surface it hit
+local FIRST_HIT_MIN_CM   = 6.0    -- the first trace from the hand ignores hits closer than this (the hand / item)
+local HELD_SHOW_AFTER_S  = 0.25   -- the hidden held item is shown again this long after the launch (or a new equip)
+local HELD_SHOW_MAX_S    = 3.0    -- ... and never hidden longer than this
 
 -- Defaults of the options added 2026-12-06. They live here (Config/CONFIG.lua has no entry for them, so its loader
 -- would drop them from settings.json): persisted in data/physical_throw_options.json by drawExtraTuningUI.
@@ -87,6 +108,9 @@ local DEFAULTS = {
     aimAssistConeDeg    = 6.0,
     aimAssistRange      = 3000.0, -- cm
     showProxy           = true,   -- a copy of the held item flies from the hand until the real one takes over
+    hideHeldItem        = true,   -- the item in the hand is hidden while its flying copy is out
+    freeHandOnThrow     = true,   -- the throwing hand leaves the item (on its controller) until the next one is ready
+    spinDegS            = 540.0,  -- deg/s tumble of an overarm throw at 1500 cm/s (underarm: 0.6x, backspin); 0 = none
     haptics             = true,   -- pulses: thrown / queued / refused / next item ready
     forceHoldS          = 0.08,   -- seconds our velocity is forced every tick after the launch
 }
@@ -371,8 +395,13 @@ end
 local rateActive, rateAt = false, 0
 local rateComps = {}   -- [address] = component set to the fast rate
 
+-- throwAnimRate (2026-12-15, was animRate 20): the game's throw has a real-time part the rate does not shorten
+-- (release -> projectile ~1.15 s at 1x, ~0.47 s at 3x, ~0.35 s at 20x), and at ~20x the game skipped every underarm
+-- throw's spawn (3x: none lost; the limit in between is not measured). The flying copy covers the wait.
+local function throwAnimRate() return num("throwAnimRate", 3.0) end
+
 local function applyRates()
-    local rate = num("animRate", 20.0)
+    local rate = throwAnimRate()
     pcall(function()
         local pawn = uevr.api:get_local_pawn(0)
         local cm = pawn and pawn.Mesh or nil
@@ -399,7 +428,7 @@ local function restoreRate()
 end
 
 local function startRate()
-    if num("animRate", 20.0) <= 1.0 then return end
+    if throwAnimRate() <= 1.0 then return end
     rateActive, rateAt = true, os.clock()
     applyRates()
 end
@@ -663,34 +692,57 @@ local function setBodyVelocity(comp, vel)
     comp:SetPhysicsLinearVelocity(uevrUtils.vector(vel.X, vel.Y, vel.Z), false, none())
 end
 
-local function zeroSpin(comp)
-    local ok = pcall(function() comp:SetPhysicsAngularVelocityInDegrees(uevrUtils.vector(0, 0, 0), false, none()) end)
-    if not ok then pcall(function() comp:SetPhysicsAngularVelocity(uevrUtils.vector(0, 0, 0), false, none()) end) end
+-- spin = { X, Y, Z } deg/s (nil = none)
+local function setSpin(comp, spin)
+    local w = spin or { X = 0, Y = 0, Z = 0 }
+    local ok = pcall(function() comp:SetPhysicsAngularVelocityInDegrees(uevrUtils.vector(w.X, w.Y, w.Z), false, none()) end)
+    if not ok then
+        local r = math.pi / 180.0
+        pcall(function() comp:SetPhysicsAngularVelocity(uevrUtils.vector(w.X * r, w.Y * r, w.Z * r), false, none()) end)
+    end
 end
 
--- first blocking hit on the segment from -> to (pawn ignored): hit distance or nil
-local function traceSegment(from, to)
+-- what a throw's traces ignore: the player, and the actor carrying the held item when that is not the player
+local function throwIgnoreList(held)
+    local pawn = uevr.api:get_local_pawn(0)
+    local list = { pawn }
+    pcall(function()
+        local owner = held and held:GetOwner() or nil
+        if owner ~= nil and (pawn == nil or owner:get_address() ~= pawn:get_address()) then list[#list + 1] = owner end
+    end)
+    return list
+end
+
+-- first blocking hit on the segment from -> to: hit distance, direction, length and the surface normal at the hit
+-- (or nil, direction, length). ignore = actors to ignore (default: the player); minHit = hits closer to `from` than
+-- this are ignored (the hand / item itself on the first trace from the hand).
+local function traceSegment(from, to, ignore, minHit)
     local d = { X = to.X - from.X, Y = to.Y - from.Y, Z = to.Z - from.Z }
     local dist = vlen(d)
     if dist < 1 then return nil, d, dist end
     local n = { X = d.X / dist, Y = d.Y / dist, Z = d.Z / dist }
-    local hit = nil
+    local loc, normal = nil, nil
     pcall(function()
-        hit = uevrUtils.getTargetLocation(uevrUtils.vector(from.X, from.Y, from.Z), uevrUtils.vector(n.X, n.Y, n.Z), 0,
-            { uevr.api:get_local_pawn(0) }, false, 0, dist)
+        local h = uevrUtils.getLineTraceHitResult(uevrUtils.vector(from.X, from.Y, from.Z), uevrUtils.vector(n.X, n.Y, n.Z),
+            0, false, ignore or { uevr.api:get_local_pawn(0) }, minHit, dist)
+        if h ~= nil then
+            loc = { X = h.Location.X, Y = h.Location.Y, Z = h.Location.Z }
+            normal = { X = h.ImpactNormal.X, Y = h.ImpactNormal.Y, Z = h.ImpactNormal.Z }
+        end
     end)
-    if hit == nil then return nil, n, dist end
-    local hd = vlen({ X = hit.X - from.X, Y = hit.Y - from.Y, Z = hit.Z - from.Z })
+    if loc == nil then return nil, n, dist end
+    local hd = vlen({ X = loc.X - from.X, Y = loc.Y - from.Y, Z = loc.Z - from.Z })
     if hd >= dist - 1 then return nil, n, dist end
-    return hd, n, dist
+    if normal ~= nil and vlen(normal) < 0.5 then normal = nil end
+    return hd, n, dist, normal
 end
 
 -- a start point the head can see: a hand pushed through a wall / door does not put the throw on the other side
-local function safeStart(pos)
+local function safeStart(pos, ignore)
     local head = controllers.getControllerLocation(2)
     if head == nil then return pos end
     local from = { X = head.X, Y = head.Y, Z = head.Z }
-    local hd, n = traceSegment(from, pos)
+    local hd, n = traceSegment(from, pos, ignore)
     if hd == nil then return pos end
     local back = math.max(hd - 10, 0)
     return { X = from.X + n.X * back, Y = from.Y + n.Y * back, Z = from.Z + n.Z * back }
@@ -715,7 +767,114 @@ local function destroyProxy(p)
     pcall(function() proxy:K2_DestroyComponent(proxy) end)
 end
 
-local function createProxy(held)
+-- The item in the hand is hidden while its flying copy is out (hideHeldItem), so it leaves the hand at the release
+-- and not when the game gets round to its throw. Only the item's own component (a grenade / bolt is one mesh), shown
+-- again shortly after the launch (the game has thrown it by then), on a drop / reset, and after HELD_SHOW_MAX_S.
+local heldHidden = nil   -- { comp, showAt }
+
+local function showHeld()
+    local h = heldHidden
+    heldHidden = nil
+    if h == nil then return end
+    pcall(function()
+        if UEVR_UObjectHook.exists(h.comp) then h.comp:SetVisibility(true, false) end
+    end)
+end
+
+local function hideHeld(held, now)
+    if held == nil or not flag("hideHeldItem") then return end
+    showHeld()
+    local visible = nil
+    pcall(function() visible = held:IsVisible() end)
+    if visible == nil then pcall(function() visible = held.bVisible end) end
+    if visible ~= true then return end -- hidden already (or unreadable): not ours to show again later
+    if pcall(function() held:SetVisibility(false, false) end) then
+        heldHidden = { comp = held, showAt = now + HELD_SHOW_MAX_S }
+    end
+end
+
+-- show the held item again HELD_SHOW_AFTER_S from now at the latest
+local function showHeldSoon(now)
+    if heldHidden ~= nil then heldHidden.showAt = math.min(heldHidden.showAt, now + HELD_SHOW_AFTER_S) end
+end
+
+-- The throwing hand off the item while it is thrown (freeHandOnThrow, 2026-12-16). Entry hangs the dominant hand on
+-- the item rig's jnt_r_hand bone (Config.weaponSocketName), and the game's throw / re-equip animation moves that bone
+-- (basic.lua only keeps the item's jnt_offset on the controller) - so the game's sped-up throw played on the VR hand /
+-- IK arm. From the release until the next item is ready the hand is on its controller (its own relaxed pose: Entry
+-- skips the static grip while _G.physicalThrowHandFreed() is true), then it goes back on the item. libs/hands sends
+-- both calls to the IK rig in IK mode.
+local HAND_FREE_BLEND_S = 0.1
+local HAND_BACK_BLEND_S = 0.15
+local HAND_FREE_MAX_S   = 4.0
+local HAND_BACK_MIN_S   = 0.15
+local handFreed = nil   -- { since }
+
+local function freeHand(now)
+    if not flag("freeHandOnThrow") or not okHandsLib or type(handsLib) ~= "table" then return end
+    if handFreed == nil then
+        local ok, err = pcall(handsLib.attachHandToControllerBlended, Config.dominantHand, HAND_FREE_BLEND_S)
+        if not ok then
+            log("hand not freed: " .. tostring(err))
+            return
+        end
+    end
+    handFreed = { since = now }
+end
+
+-- the hand back on the item in the hand (only while that is a throwable: another item = Entry attached the hand to it),
+-- and that item shown: with the hand free it stays hidden through the game's re-equip too (no sped-up equip seen)
+local function restoreHand()
+    if handFreed == nil then return end
+    handFreed = nil
+    showHeld()
+    if not nameThrowable or not okHandsLib or type(handsLib) ~= "table" then return end
+    local mesh = heldItemMesh()
+    if mesh == nil then return end
+    local ok, err = pcall(handsLib.attachHandToMeshBlended, Config.dominantHand, mesh, Config.weaponSocketName,
+        Config.weaponHandRotation, Config.weaponHandLocation, HAND_BACK_BLEND_S)
+    if not ok then log("hand not put back on the item: " .. tostring(err)) end
+end
+
+_G.physicalThrowHandFreed = function() return handFreed ~= nil end
+
+-- (The finger-curl lock for a held throwable is in Entry.lua, staticGripLock: it covers the knife too and reads
+-- physicalThrowHandFreed.)
+
+-- The item's visible point: its jnt_offset bone (Stalker item rigs carry the body there; basic.lua pins that bone to
+-- the controller), else the hand bone, else nil = the component origin. An item rig's origin can sit far from what is
+-- seen: the bolt flew out of the body (2026-12-16), and the F1's origin is ~26 cm from the grenade.
+local function itemBone(held)
+    if held == nil then return nil end
+    for _, bone in ipairs({ "jnt_offset", Config.weaponSocketName }) do
+        if type(bone) == "string" and bone ~= "" then
+            local ok, exists = pcall(function() return held:DoesSocketExist(uevrUtils.fname_from_string(bone)) end)
+            if ok and exists == true then return bone end
+        end
+    end
+    return nil
+end
+
+-- the held item's visible point (world) and that bone's world rotation (the component's without such a bone)
+local function itemPoint(held, bone)
+    local point, rot = nil, nil
+    pcall(function()
+        local l, r
+        if bone ~= nil then
+            local fn = uevrUtils.fname_from_string(bone)
+            l, r = held:GetSocketLocation(fn), held:GetSocketRotation(fn)
+        else
+            l, r = held:K2_GetComponentLocation(), held:K2_GetComponentRotation()
+        end
+        point, rot = { X = l.X, Y = l.Y, Z = l.Z }, { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
+    end)
+    return point, rot
+end
+
+-- The flying copy: the held item's mesh, created where the held one is. With `bone`, also returns the inverse of that
+-- bone's transform relative to the copy (reference pose): placeProxy puts the bone on the flight and the copy around
+-- it, so what flies is the item itself, not the rig's origin.
+local function createProxy(held, bone)
     if held == nil then return nil end
     if skelCompClass == nil then skelCompClass = uevrUtils.get_class("Class /Script/Engine.SkeletalMeshComponent") end
     if skelCompClass == nil then return nil end
@@ -753,35 +912,143 @@ local function createProxy(held)
         log("flying copy not created: " .. tostring(err))
         return nil
     end
-    return proxy
+    local jointInv = nil
+    if bone ~= nil then
+        pcall(function()
+            local fn = uevrUtils.fname_from_string(bone)
+            local joint = proxy:GetSocketTransform(fn, 0) -- RTS_World
+            jointInv = kismet_math_library:InvertTransform(
+                kismet_math_library:MakeRelativeTransform(joint, proxy:K2_GetComponentToWorld()))
+        end)
+    end
+    return proxy, jointInv
 end
 
--- f = { pos0, vel0, t0, elapsed, pos, vel, stopped, maxT }
-local function newFlight(pos, vel, t0, maxT)
-    return { pos0 = pos, vel0 = vel, t0 = t0, elapsed = 0, pos = pos, vel = vel, stopped = false, maxT = maxT }
+local function componentRotation(comp)
+    local r = nil
+    pcall(function()
+        local rot = comp:K2_GetComponentRotation()
+        r = { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll }
+    end)
+    return r
 end
 
+-- The throw's tumble: around the axis to the right of the flight (overarm: top over forward; underarm: backspin,
+-- slower), faster for faster throws. Nil when off.
+local function throwSpin(vel, under)
+    local base = num("spinDegS")
+    local speed = vlen(vel)
+    if base <= 0 or speed < 1 then return nil end
+    local axis = { X = -vel.Y, Y = vel.X, Z = 0 } -- up x direction = the flight's right
+    local len = vlen(axis)
+    if len < 1 then
+        if lastGaze == nil then return nil end
+        axis, len = { X = -lastGaze.Y, Y = lastGaze.X, Z = 0 }, math.sqrt(lastGaze.X * lastGaze.X + lastGaze.Y * lastGaze.Y)
+        if len < 0.01 then return nil end
+    end
+    axis = { X = axis.X / len, Y = axis.Y / len, Z = 0 }
+    local rate = base * math.min(math.max(speed / 1500.0, 0.4), 1.2)
+    if under then rate = -0.6 * rate end
+    return { axis = axis, rate = rate }
+end
+
+-- f = { start, maxT, t, arcT, arcPos, arcVel, pos, vel, bounces, rest, spinRate, spinAngle, spinT, axis, rot0,
+--       jointInv, ignore }
+-- t / arcT / spinT are seconds after start; the current arc runs from arcPos with arcVel from arcT on (a bounce starts
+-- a new one). spinRate deg/s around axis, from the start rotation rot0: the item bone's world rotation when jointInv
+-- (see createProxy) is set, else the copy component's.
+local function newFlight(pos, vel, t0, maxT, spin, ignore, rot0, jointInv)
+    return { start = t0, maxT = maxT, t = 0, arcT = 0, arcPos = pos, arcVel = vel, pos = pos, vel = vel,
+        bounces = 0, rest = false, spinRate = spin and spin.rate or 0, axis = spin and spin.axis or nil,
+        spinAngle = 0, spinT = 0, rot0 = rot0, jointInv = jointInv, ignore = ignore }
+end
+
+-- velocity after hitting a surface: the part into it bounced back (restitution), the part along it slowed
+-- (friction). normal = the surface normal (nil: against the direction of travel n).
+local function bounceOff(hv, normal, n)
+    local nrm = normal or { X = -n.X, Y = -n.Y, Z = -n.Z }
+    local vn = vdot(hv, nrm)
+    if vn >= 0 then return hv, nrm end -- grazing / moving away already
+    return { X = (hv.X - nrm.X * vn) * BOUNCE_FRICTION - nrm.X * vn * BOUNCE_RESTITUTION,
+             Y = (hv.Y - nrm.Y * vn) * BOUNCE_FRICTION - nrm.Y * vn * BOUNCE_RESTITUTION,
+             Z = (hv.Z - nrm.Z * vn) * BOUNCE_FRICTION - nrm.Z * vn * BOUNCE_RESTITUTION }, nrm
+end
+
+local function placeProxy(p, f)
+    local proxy = p.proxy
+    if proxy == nil then return end
+    local dt = f.t - f.spinT
+    f.spinT = f.t
+    if dt > 0 and f.spinRate ~= 0 then f.spinAngle = (f.spinAngle + f.spinRate * dt) % 360.0 end
+    local ok = false
+    if f.rot0 ~= nil then
+        ok = pcall(function()
+            local rot = uevrUtils.rotator(f.rot0.Pitch, f.rot0.Yaw, f.rot0.Roll)
+            if f.axis ~= nil and f.spinAngle ~= 0 then
+                local spinRot = kismet_math_library:RotatorFromAxisAndAngle(uevrUtils.vector(f.axis.X, f.axis.Y, f.axis.Z), f.spinAngle)
+                rot = kismet_math_library:ComposeRotators(rot, spinRot)
+            end
+            local loc = uevrUtils.vector(f.pos.X, f.pos.Y, f.pos.Z)
+            if f.jointInv ~= nil then
+                -- the item's bone on the flight (tumbling around it), the copy placed around that bone
+                local joint = kismet_math_library:MakeTransform(loc, rot, uevrUtils.vector(1, 1, 1))
+                proxy:K2_SetWorldTransform(kismet_math_library:ComposeTransforms(f.jointInv, joint), false, reusable_hit_result, true)
+            else
+                proxy:K2_SetWorldLocationAndRotation(loc, rot, false, reusable_hit_result, true)
+            end
+        end)
+        if not ok then
+            f.rot0, f.jointInv = nil, nil -- the transform calls failed: this copy flies by its origin, no tumble
+            log("flying copy: placement by the item bone / tumble off (transform call failed)")
+        end
+    end
+    if not ok then
+        ok = pcall(function()
+            proxy:K2_SetWorldLocation(uevrUtils.vector(f.pos.X, f.pos.Y, f.pos.Z), false, reusable_hit_result, true)
+        end)
+    end
+    if not ok then destroyProxy(p) end
+end
+
+-- Moves the flight to now (capped at maxT): along the current arc, off every surface it meets (up to MAX_BOUNCES),
+-- lying still on a floor once slow. The copy follows.
 local function advanceFlight(p, now)
     local f = p.flight
-    if f == nil or f.stopped then return end
-    local t = math.min(now - f.t0, f.maxT)
-    if t <= f.elapsed then return end
-    local np = { X = f.pos0.X + f.vel0.X * t, Y = f.pos0.Y + f.vel0.Y * t, Z = f.pos0.Z + f.vel0.Z * t + 0.5 * GRAVITY_Z * t * t }
-    local nv = { X = f.vel0.X, Y = f.vel0.Y, Z = f.vel0.Z + GRAVITY_Z * t }
-    local hd, n = traceSegment(f.pos, np)
-    if hd ~= nil then
-        local back = math.max(hd - 10, 0)
-        np = { X = f.pos.X + n.X * back, Y = f.pos.Y + n.Y * back, Z = f.pos.Z + n.Z * back }
-        f.stopped = true
+    if f == nil then return end
+    local target = math.min(now - f.start, f.maxT)
+    if not f.rest and target > f.t then
+        for _ = 0, MAX_BOUNCES do
+            local ta = target - f.arcT
+            local np = { X = f.arcPos.X + f.arcVel.X * ta, Y = f.arcPos.Y + f.arcVel.Y * ta,
+                         Z = f.arcPos.Z + f.arcVel.Z * ta + 0.5 * GRAVITY_Z * ta * ta }
+            local minHit = (f.t == 0 and f.bounces == 0) and FIRST_HIT_MIN_CM or nil
+            local hd, n, dist, normal = traceSegment(f.pos, np, f.ignore, minHit)
+            if hd == nil then
+                f.pos, f.vel, f.t = np, { X = f.arcVel.X, Y = f.arcVel.Y, Z = f.arcVel.Z + GRAVITY_Z * ta }, target
+                break
+            end
+            -- the hit: its time from the share of this segment; the item kept just off the surface
+            local th = f.t + (target - f.t) * (hd / math.max(dist, 0.001))
+            local tha = th - f.arcT
+            local bv, nrm = bounceOff({ X = f.arcVel.X, Y = f.arcVel.Y, Z = f.arcVel.Z + GRAVITY_Z * tha }, normal, n)
+            f.pos = { X = f.pos.X + n.X * hd + nrm.X * ITEM_RADIUS, Y = f.pos.Y + n.Y * hd + nrm.Y * ITEM_RADIUS,
+                      Z = f.pos.Z + n.Z * hd + nrm.Z * ITEM_RADIUS }
+            f.t = th
+            f.bounces = f.bounces + 1
+            f.spinRate = f.spinRate * 0.5
+            local speed = vlen(bv)
+            if f.bounces >= MAX_BOUNCES or (speed < REST_SPEED and nrm.Z > 0.5) then
+                f.rest, f.vel, f.spinRate = true, { X = 0, Y = 0, Z = 0 }, 0
+                break
+            end
+            if speed < REST_SPEED then
+                -- slow against a wall / ceiling: pushed off it, then it falls
+                bv = { X = bv.X + nrm.X * REST_SPEED, Y = bv.Y + nrm.Y * REST_SPEED, Z = bv.Z + nrm.Z * REST_SPEED }
+            end
+            f.arcPos, f.arcVel, f.arcT, f.vel = f.pos, bv, th, bv
+        end
     end
-    f.pos, f.vel, f.elapsed = np, nv, t
-    if p.proxy ~= nil then
-        local proxy = p.proxy
-        local ok = pcall(function()
-            proxy:K2_SetWorldLocation(uevrUtils.vector(np.X, np.Y, np.Z), false, reusable_hit_result, true)
-        end)
-        if not ok then p.proxy = nil end
-    end
+    placeProxy(p, f)
 end
 
 -- ---------------------------------------------------------------------------------------
@@ -801,15 +1068,26 @@ local function launch(actor, p, now)
     local fuse = nil
     pcall(function() fuse = actor.TimeToExplosion end)
 
+    -- the real projectile takes over exactly where the flight (the copy) is: same place, same velocity (bounced /
+    -- lying still included), same tumble
     advanceFlight(p, now)
-    local pos, vel = p.flight.pos, p.flight.vel
+    local f = p.flight
+    local pos, vel = f.pos, f.vel
+    local spin = nil
+    if f.axis ~= nil and f.spinRate ~= 0 then
+        spin = { X = f.axis.X * f.spinRate, Y = f.axis.Y * f.spinRate, Z = f.axis.Z * f.spinRate }
+    end
 
     local rot = actor:K2_GetActorRotation()
     actor:K2_SetActorLocationAndRotation(uevrUtils.vector(pos.X, pos.Y, pos.Z), rot, false, reusable_hit_result, true)
     local ok, err = pcall(setBodyVelocity, comp, vel)
-    zeroSpin(comp)
-    corrected = { actor = actor, comp = comp, vel = vel, gameVel = gameVel, at = now, reapplied = 0, forceS = num("forceHoldS") }
+    setSpin(comp, spin)
+    corrected = { actor = actor, comp = comp, vel = vel, gameVel = gameVel, at = now, reapplied = 0,
+        forceS = num("forceHoldS"), rest = f.rest, spin = spin }
     destroyProxy(p)
+    -- the next item comes up through the game's equip animation: with the hand free it stays hidden until the hand
+    -- goes back on it (restoreHand); otherwise it is shown shortly
+    if handFreed == nil then showHeldSoon(now) end
     if stabilize ~= nil then stabilize.endAt = now + STABILIZE_AFTER_S end
     readyState = { since = now, sawBlock = false }
 
@@ -820,30 +1098,34 @@ local function launch(actor, p, now)
         className, comp:get_fname():to_string(), tostring(simulating), ok and "ok" or tostring(err), (now - p.at) * 1000,
         (now - (p.tapAt or now)) * 1000, tostring(fuse),
         gameVel.X, gameVel.Y, gameVel.Z, vlen(gameVel), at.X, at.Y, at.Z, vel.X, vel.Y, vel.Z, pos.X, pos.Y, pos.Z,
-        p.flight.elapsed * 1000, p.flight.stopped and " (stopped at a wall)" or ""))
+        f.t * 1000, string.format(", %d bounce(s)%s", f.bounces, f.rest and ", lying still" or "")))
 end
 
--- The game ADDS its own impulse a tick or two after the spawn (first headset run). For forceS our velocity is set
--- every tick (spin zeroed); afterwards, until HOLD_S, a jump that looks like the game's push is put back. A
--- velocity turned against ours = it bounced off something: left alone.
+-- The game ADDS its own impulse a tick or two after the spawn (first headset run). For forceS our velocity (and
+-- tumble) is set every tick; afterwards, until HOLD_S, a jump that looks like the game's push is put back. A
+-- velocity turned against ours = it bounced off something: left alone. A projectile handed over lying still is
+-- held still (no falling velocity pushed into the floor it lies on).
 local function holdVelocity(now)
     local c = corrected
     if c == nil then return end
     local t = now - c.at
     if t > HOLD_S or c.reapplied >= 2 then corrected = nil return end
     local v = getBodyVelocity(c.comp)
-    local expected = { X = c.vel.X, Y = c.vel.Y, Z = c.vel.Z + GRAVITY_Z * t }
-    if vdot(v, expected) < 0 then corrected = nil return end
+    local expected = c.rest and { X = 0, Y = 0, Z = 0 } or { X = c.vel.X, Y = c.vel.Y, Z = c.vel.Z + GRAVITY_Z * t }
+    if not c.rest and vdot(v, expected) < 0 then corrected = nil return end
     if t <= c.forceS then
         setBodyVelocity(c.comp, expected)
-        zeroSpin(c.comp)
+        setSpin(c.comp, c.spin)
         return
     end
     local off = vlen({ X = v.X - expected.X, Y = v.Y - expected.Y, Z = v.Z - expected.Z })
     if off < math.max(150.0, vlen(expected) * 0.25) then return end
     local gameSpeed = vlen(c.gameVel)
-    local likeGame = vlen(v) > vlen(expected) + 150.0 or gameSpeed < 50
-    if not likeGame then
+    -- The game's own push makes the item FASTER than ours; slower or turned = it touched something (floor, wall) and
+    -- is left alone. (Until 2026-12-15 a game spawn speed of 0 - always the case - counted every change as the game's
+    -- push: the logs showed those "pushes" were the item landing, and putting ours back pushed it into the floor.)
+    local likeGame = vlen(v) > vlen(expected) + 150.0
+    if not likeGame and gameSpeed >= 50 then
         local d = vlen({ X = v.X - c.gameVel.X, Y = v.Y - c.gameVel.Y, Z = v.Z - (c.gameVel.Z + GRAVITY_Z * t) })
         likeGame = d < gameSpeed * 0.25
     end
@@ -863,6 +1145,8 @@ local function dropPending(text, refused)
     local p = pending
     pending = nil
     if p ~= nil then destroyProxy(p) end
+    showHeld() -- nothing was thrown: the item is still in the hand
+    restoreHand()
     restoreRate()
     endStabilize()
     setLast(text)
@@ -885,13 +1169,23 @@ local function beginTap(p, now)
         local head = controllers.getControllerLocation(2)
         local start = p.relStart
         if head ~= nil then start = { X = head.X + p.relStart.X, Y = head.Y + p.relStart.Y, Z = head.Z + p.relStart.Z } end
-        start = safeStart(start)
+        local held = heldItemMesh()
+        local ignore = throwIgnoreList(held)
+        start = safeStart(start, ignore)
+        local rot0, jointInv = nil, nil
         if flag("showProxy") then
-            p.proxy = createProxy(heldItemMesh())
-            if p.proxy ~= nil then pcall(function() p.proxy:K2_SetWorldLocation(uevrUtils.vector(start.X, start.Y, start.Z), false, reusable_hit_result, true) end) end
+            local bone = itemBone(held)
+            local _, boneRot = itemPoint(held, bone)
+            p.proxy, jointInv = createProxy(held, bone)
+            if p.proxy ~= nil then
+                rot0 = (jointInv ~= nil) and boneRot or componentRotation(p.proxy)
+                hideHeld(held, now)
+                freeHand(now)
+            end
         end
         local maxT = (p.proxy ~= nil) and FLIGHT_MAX_S or ((cfg().catchUp ~= false) and CATCHUP_MAX_S or 0)
-        p.flight = newFlight(start, p.vel, now, maxT)
+        p.flight = newFlight(start, p.vel, now, maxT, throwSpin(p.vel, p.kind == "under"), ignore, rot0, jointInv)
+        placeProxy(p, p.flight)
     elseif p.proxy == nil then
         -- no flying copy: start the projectile at most CATCHUP_MAX_S (+ the queued time) along its path
         p.flight.maxT = (cfg().catchUp ~= false) and (CATCHUP_MAX_S + (p.queuedFor or 0)) or 0
@@ -912,6 +1206,32 @@ local function updateTap(now, kind)
     if now > tapDeadline or (tapThrowSeenAt ~= nil and now - tapThrowSeenAt >= minS and now - tapStartAt >= minS) then
         tapActive = false
     end
+end
+
+-- One scan for our projectile; launches it when found. `where` ("tick" / "view") goes to the log.
+local function findAndLaunch(p, now, where)
+    local found, count = scanProjectiles(p.cls)
+    p.lastCount = count
+    local pawn = uevr.api:get_local_pawn(0)
+    for address, actor in pairs(found) do
+        if not p.known[address] then
+            p.known[address] = true
+            local okOurs, ours, why = pcall(isOurs, actor, pawn)
+            if okOurs and ours then
+                pending = nil
+                log("projectile accepted (" .. tostring(why) .. ", found at " .. tostring(where) .. " time)")
+                local ok, err = pcall(launch, actor, p, now)
+                if not ok then
+                    destroyProxy(p)
+                    log("launch failed: " .. tostring(err))
+                    setLast("launch failed: " .. tostring(err))
+                end
+                return true
+            end
+            log("projectile skipped: " .. tostring(okOurs and why or ours))
+        end
+    end
+    return false
 end
 
 local function updatePending(now, name, kind)
@@ -950,28 +1270,23 @@ local function updatePending(now, name, kind)
         dropPending(string.format("no projectile within %.1f s of the press (last scan: %s actors)", SPAWN_WAIT_S, tostring(p.lastCount)), true)
         return
     end
-    local found, count = scanProjectiles(p.cls)
-    p.lastCount = count
-    local pawn = uevr.api:get_local_pawn(0)
-    for address, actor in pairs(found) do
-        if not p.known[address] then
-            p.known[address] = true
-            local okOurs, ours, why = pcall(isOurs, actor, pawn)
-            if okOurs and ours then
-                pending = nil
-                log("projectile accepted (" .. tostring(why) .. ")")
-                local ok, err = pcall(launch, actor, p, now)
-                if not ok then
-                    destroyProxy(p)
-                    log("launch failed: " .. tostring(err))
-                    setLast("launch failed: " .. tostring(err))
-                end
-                return
-            end
-            log("projectile skipped: " .. tostring(okOurs and why or ours))
-        end
-    end
+    findAndLaunch(p, now, "tick")
 end
+
+-- Projectile pick-up in the frame it spawned in (2026-12-16): the game spawns it during its tick at its own spawn
+-- point (up to ~1.5 m from the flying copy). Found on the next pre-engine tick, it had been drawn there for one frame:
+-- a flicker of a second grenade / bolt after the throw. The stereo view callback runs after the game's tick and before
+-- the frame's transforms go to the renderer (basic.lua moves the weapon there for the same reason), so it is looked
+-- for there first, once per frame (AFW calls it with view 0 only, native stereo with 0 and 1); the tick check above
+-- stays as the fallback.
+local frameIndex, viewScanFrame = 0, -1
+uevr.sdk.callbacks.on_post_calculate_stereo_view_offset(function(device, view_index, world_to_meters, position, rotation, is_double)
+    local p = pending
+    if p == nil or p.tapAt == nil or p.queued or p.cls == nil or frameIndex == viewScanFrame then return end
+    viewScanFrame = frameIndex
+    local ok, err = pcall(findAndLaunch, p, os.clock(), "view")
+    if not ok then log("view-time projectile check: " .. tostring(err)) end
+end)
 
 -- the animation stays fast while the throw / equip montages play; a different montage (hit reaction, death) or
 -- none left after the launch ends it
@@ -1070,15 +1385,16 @@ local function handleRelease(now, kind, releaseKind)
 
     -- start: the held item (when it is a throwable), else a little ahead of the hand; never past what the head sees
     local held = nameThrowable and heldItemMesh() or nil
-    local start = nil
-    if held ~= nil and flag("showProxy") then
-        pcall(function() local l = held:K2_GetComponentLocation() start = { X = l.X, Y = l.Y, Z = l.Z } end)
-    end
+    local ignore = throwIgnoreList(held)
+    -- the throw starts at the item itself (its visible point), not at its rig's origin
+    local bone = itemBone(held)
+    local start, boneRot = nil, nil
+    if held ~= nil then start, boneRot = itemPoint(held, bone) end
     if start == nil then
         local dist = num("spawnDist", 20.0)
         start = { X = lastHand.X + f.X * dist, Y = lastHand.Y + f.Y * dist, Z = lastHand.Z + f.Z * dist }
     end
-    start = safeStart(start)
+    start = safeStart(start, ignore)
     local assisted = false
     f, assisted = applyAimAssist(start, f, speed)
     local vel = { X = f.X * speed, Y = f.Y * speed, Z = f.Z * speed }
@@ -1095,11 +1411,18 @@ local function handleRelease(now, kind, releaseKind)
         local head = controllers.getControllerLocation(2)
         p.relStart = head and { X = start.X - head.X, Y = start.Y - head.Y, Z = start.Z - head.Z } or { X = 0, Y = 0, Z = 0 }
     else
+        local rot0, jointInv = nil, nil
         if held ~= nil and flag("showProxy") then
-            p.proxy = createProxy(held)
-            if p.proxy ~= nil then pcall(function() p.proxy:K2_SetWorldLocation(uevrUtils.vector(start.X, start.Y, start.Z), false, reusable_hit_result, true) end) end
+            p.proxy, jointInv = createProxy(held, bone)
+            if p.proxy ~= nil then
+                rot0 = (jointInv ~= nil) and boneRot or componentRotation(p.proxy)
+                hideHeld(held, now)
+                freeHand(now)
+            end
         end
-        p.flight = newFlight(start, vel, now, (p.proxy ~= nil) and FLIGHT_MAX_S or ((cfg().catchUp ~= false) and CATCHUP_MAX_S or 0))
+        p.flight = newFlight(start, vel, now, (p.proxy ~= nil) and FLIGHT_MAX_S or ((cfg().catchUp ~= false) and CATCHUP_MAX_S or 0),
+            throwSpin(vel, under), ignore, rot0, jointInv)
+        placeProxy(p, p.flight)
     end
     pending = p
     startStabilize()
@@ -1126,6 +1449,13 @@ local function updateEquipped(weaponName, now)
     if weaponName ~= lastWeaponName then
         lastWeaponName = weaponName
         currentName = weaponName
+        -- A real weapon now: shown, and Entry attaches the hand to it (this tick, after this call). Another throwable
+        -- while the hand is free: it stays hidden and the hand free (Entry skips its attach) until it is ready, then
+        -- restoreHand puts the hand on it and shows it. Otherwise: shown at once, never left hidden.
+        if not (handFreed ~= nil and isThrowableName(weaponName)) then
+            handFreed = nil
+            showHeld()
+        end
         nameThrowable = isThrowableName(weaponName)
         local n = type(weaponName) == "string" and string.lower(weaponName) or ""
         nameOtherWeapon = not nameThrowable and string.sub(n, 1, 3) == "sk_"
@@ -1155,8 +1485,10 @@ local function shiftTimers(gap)
         p.at = p.at + gap
         if p.queuedAt then p.queuedAt = p.queuedAt + gap end
         if p.tapAt then p.tapAt = p.tapAt + gap end
-        if p.flight then p.flight.t0 = p.flight.t0 + gap end
+        if p.flight then p.flight.start = p.flight.start + gap end
     end
+    if heldHidden ~= nil then heldHidden.showAt = heldHidden.showAt + gap end
+    if handFreed ~= nil then handFreed.since = handFreed.since + gap end
     if tapActive then
         tapStartAt, tapDeadline = tapStartAt + gap, tapDeadline + gap
         if tapThrowSeenAt then tapThrowSeenAt = tapThrowSeenAt + gap end
@@ -1176,10 +1508,11 @@ function M.on_pre_engine_tick(delta, weaponName)
     local now = os.clock()
     if lastTickAt > 0 and now - lastTickAt > TICK_STALE_S then shiftTimers(now - lastTickAt) end
     lastTickAt = now
+    frameIndex = frameIndex + 1 -- one view-time projectile check per frame
     updateEquipped(weaponName, now)
 
     local name, kind = nil, nil
-    if pending ~= nil or rateActive or stabilize ~= nil or tapActive or readyState ~= nil or releaseRequested then
+    if pending ~= nil or rateActive or stabilize ~= nil or tapActive or readyState ~= nil or releaseRequested or handFreed ~= nil then
         name = charMontageName()
         kind = montageKind(name)
     end
@@ -1191,6 +1524,8 @@ function M.on_pre_engine_tick(delta, weaponName)
             local p = pending
             pending = nil
             if p ~= nil then destroyProxy(p) end
+            showHeld()
+            restoreHand()
             restoreRate()
         end
     end
@@ -1198,6 +1533,14 @@ function M.on_pre_engine_tick(delta, weaponName)
     if corrected ~= nil then
         local ok = pcall(holdVelocity, now)
         if not ok then corrected = nil end
+    end
+    if heldHidden ~= nil and now >= heldHidden.showAt then showHeld() end
+    -- the hand back on the item once the throw is over and the next item is ready (no throw / equip animation left)
+    if handFreed ~= nil then
+        local age = now - handFreed.since
+        if age > HAND_FREE_MAX_S or (pending == nil and not blocking(kind) and age >= HAND_BACK_MIN_S) then
+            restoreHand()
+        end
     end
     updateRate(now, kind)
     updateStabilize(now, kind)
@@ -1312,6 +1655,7 @@ end
 -- World references die with the level (save load, death): forget them, never touch them.
 function M.onLevelChange()
     pending, corrected, releaseRequested = nil, nil, false
+    heldHidden, handFreed = nil, nil
     tapActive, drawNote, readyState = false, nil, nil
     rtHeld, gripHeld, waitAllUp = false, false, false
     stabilize, cameraBlend = nil, nil
@@ -1326,6 +1670,8 @@ function M.reset()
     tapActive, drawNote, readyState = false, nil, nil
     rtHeld, gripHeld, waitAllUp = false, false, false
     if p ~= nil then destroyProxy(p) end
+    showHeld()
+    restoreHand()
     clearSamples()
     restoreRate()
     endStabilize(true)
@@ -1367,6 +1713,9 @@ function M.drawExtraTuningUI()
     slider("Aim assist range (cm)##pt", "aimAssistRange", 500.0, 6000.0)
     imgui.text("Feedback")
     checkbox("Flying copy of the item from the hand##pt", "showProxy")
+    checkbox("Hide the item in the hand while its copy flies##pt", "hideHeldItem")
+    checkbox("Hand off the item while it is thrown (no game throw animation on the hand)##pt", "freeHandOnThrow")
+    slider("Tumble of the thrown item (deg/s, 0 = none)##pt", "spinDegS", 0.0, 1440.0)
     checkbox("Haptics (thrown / queued / refused / ready)##pt", "haptics")
     if changed then
         optionsDirty = true

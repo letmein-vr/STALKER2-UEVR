@@ -261,6 +261,22 @@ local function isMeleeItem(name)
            n == "sk_f1" or n == "sk_rgd5"
 end
 
+-- Items held in a fixed grip (knife, grenades, bolts): the dominant hand's input-driven finger curls are locked while
+-- one is in the hand (2026-12-16). Entry re-applies the grip, but identical re-applies are throttled and skipped during
+-- montages (a knife attack), so a trigger / grip press showed the free-hand curl: a finger flicker. Unlocked for other
+-- items, bare hands, and while a physical throw has the hand off the item. Keyed by mode too: a switch to IK needs the
+-- lock set on the rig as well (hands.setInputLocked forwards it).
+local staticGripLock = { hand = nil, ik = nil }
+function staticGripLock.sync(weaponName)
+    local freed = _G.physicalThrowHandFreed ~= nil and _G.physicalThrowHandFreed()
+    local want = (isMeleeItem(weaponName) and not freed) and Config.dominantHand or nil
+    local isIK = hands.isIKMode()
+    if want == staticGripLock.hand and isIK == staticGripLock.ik then return end
+    if staticGripLock.hand ~= nil and staticGripLock.hand ~= want then hands.setInputLocked(staticGripLock.hand, false) end
+    if want ~= nil then hands.setInputLocked(want, true) end
+    staticGripLock.hand, staticGripLock.ik = want, isIK
+end
+
 local lastConversationState = false
 local lastRightHandOverride = false
 local cachedRHPose = getSpecificRightHandPose(nil)
@@ -456,6 +472,7 @@ local lastSuitSkeletalMesh = nil -- suit change watcher (bottom of the file); de
 local savedAimMethod = nil  -- Store aim method before climbing
 local lastClimbingState = false  -- Track climbing state changes
 local brightnessDirty = false -- Track if brightness needs saving
+local brightnessPollAt = nil  -- os.clock() of the last scope-brightness stick poll (nil = stick idle)
 local escapeComboWasActive = false -- Track rising edge for Right thumbrest + Left L3 -> Escape key
 local escapeKeyIsDown = false -- VK_ESCAPE is currently held down by the combo
 local escapeKeyDownTime = 0 -- os.clock() when that keydown was sent
@@ -1092,6 +1109,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 pcall(knifeMelee.on_pre_engine_tick, delta, currentWeaponName)
                 -- Physical grenade / bolt throws: hand velocity sampling, release handling, projectile hand-over.
                 pcall(physicalThrow.on_pre_engine_tick, delta, currentWeaponName)
+                pcall(staticGripLock.sync, currentWeaponName) -- after the throw module: it frees the hand
                 -- Equipped items on the body: learn what is in the hands, show the rest at their zones.
                 pcall(bodyItems.update)
                 -- VR selection wheel: keep the vanilla wheel invisible, read its slots when it opens.
@@ -1518,7 +1536,12 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                         Config.disableReloadAttachment = false
                     end
 
-                    hands.attachHandToMesh(Config.dominantHand, currentWeaponMesh, Config.weaponSocketName, Config.weaponHandRotation, Config.weaponHandLocation)
+                    -- A physical throw has the throwing hand off the item right now (the game swapped in the next
+                    -- grenade type mid-throw): physical_throw.lua puts it on this item once it is ready, so the
+                    -- hand does not ride this item's equip animation.
+                    if not (_G.physicalThrowHandFreed and _G.physicalThrowHandFreed()) then
+                        hands.attachHandToMesh(Config.dominantHand, currentWeaponMesh, Config.weaponSocketName, Config.weaponHandRotation, Config.weaponHandLocation)
+                    end
 
                     -- EXPERIMENT (2026-09-04, user-requested, confirmed working): force
                     -- ForegroundFOVEnabled=0 on the weapon mesh (+ its full "WeaponAttachment*"
@@ -2133,7 +2156,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     -- that handleInputTwoHanded() is running in the xinput callback, leaving
                     -- fingers permanently frozen in the static open-palm shape.
                     if cachedRHPose then
-                        if currentWeaponName then
+                        -- (not while a physical throw has the hand off the item: the item has left the hand, so
+                        -- the hand keeps its own relaxed pose until the next one is in it)
+                        if currentWeaponName and not (_G.physicalThrowHandFreed and _G.physicalThrowHandFreed()) then
                             -- Melee / throwable: lock fingers in the static grip every frame
                             hands.setHandPose(Config.dominantHand, cachedRHPose)
                         end
@@ -2316,14 +2341,22 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
     -- PlayerOpticScopeComponent read only happen while the thumbrest is actually touched.
     if isModifierPressed and gameState:is_scope_active(gameState:GetLocalPawn()) then
         local ry = state.Gamepad.sThumbRY
-        if math.abs(ry) > 4000 then
-            local delta = (ry / 32768.0) * 0.02
-            Config.scopeBrightnessAmplifier = math.max(0.0, math.min(100.0, Config.scopeBrightnessAmplifier + delta))
+        if math.abs(ry) > 3000 then
+            -- Proportional (2026-12-16): a full push changes the brightness by 3 stops (x8) per second at any level,
+            -- finer near the dead zone (1 stop/s felt too slow in the headset). The old fixed +0.02 per poll crawled.
+            local now = os.clock()
+            local dt = math.min(math.max(now - (brightnessPollAt or now), 0.0), 0.05)
+            brightnessPollAt = now
+            local stick = (math.abs(ry) - 3000) / (32768 - 3000) * (ry > 0 and 1 or -1)
+            local b = math.max(tonumber(Config.scopeBrightnessAmplifier) or 1.0, 0.01)
+            Config.scopeBrightnessAmplifier = math.max(0.01, math.min(100.0, b * 2 ^ (3.0 * stick * dt)))
             if scopeController then
                 scopeController:SetScopeBrightness(Config.scopeBrightnessAmplifier)
             end
             state.Gamepad.sThumbRY = 0
             brightnessDirty = true
+        else
+            brightnessPollAt = nil
         end
     elseif brightnessDirty then
         saveWeaponProfile(true) -- deferred: released in gameplay
@@ -3356,7 +3389,7 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             ptSlider("Aim Assist (0 = hand only, 1 = where you look)", "assist", 0.5, 0.0, 1.0)
             ptSlider("Extra Upward Angle (deg)", "arc", 8.0, 0.0, 30.0)
             ptSlider("Start This Far From The Hand (cm)", "spawnDist", 20.0, 0.0, 120.0)
-            ptSlider("Throw Anim Rate Until Projectile Appears (x)", "animRate", 20.0, 1.0, 50.0)
+            ptSlider("Throw Anim Rate Until Projectile Appears (x, 3 = reliable; ~20 loses underarm throws)", "throwAnimRate", 3.0, 1.0, 20.0)
             local cuChanged, cuNew = imgui.checkbox("Start the projectile where it would be by now", pt.catchUp ~= false)
             if cuChanged then pt.catchUp = cuNew; changed = true end
             local scChanged, scNew = imgui.checkbox("No camera shake during the throw", pt.stabilizeCamera ~= false)
@@ -3684,11 +3717,22 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             end
             imgui.separator()
             
-            local bChanged, nB = imgui.slider_float("Scope Brightness", Config.scopeBrightnessAmplifier, 0.0, 100.0)
+            -- World exposure (2026-12-16): the scope picture carries the world's light units, so the game's own
+            -- exposure treats it like the world around it (brightness ~1 in any light). Off = the old tonemapped
+            -- picture, which needs a per-scene brightness multiplier.
+            local weChanged, weVal = imgui.checkbox("Scope picture uses the world's exposure (brightness ~1 in any light)", Config.scopeWorldExposure ~= false)
+            if weChanged then
+                Config.scopeWorldExposure = weVal
+                Config:save()
+                if scopeController then pcall(function() scopeController:SetScopeExposureBias() end) end
+            end
+
+            local bMax = Config.scopeWorldExposure ~= false and 10.0 or 100.0
+            local bChanged, nB = imgui.slider_float("Scope Brightness", Config.scopeBrightnessAmplifier, 0.0, bMax, "%.2f")
             if bChanged then Config.scopeBrightnessAmplifier = nB; changed = true end
 
-            -- Exposure bias acts on the capture BEFORE tonemapping (stops), so it brightens without
-            -- the white clipping the post-tonemap brightness multiplier causes. Saved per scope.
+            -- Exposure bias in stops, saved per scope. World exposure: part of the picture gain (x2 per stop).
+            -- Otherwise it acts on the capture BEFORE tonemapping, brightening without white clipping.
             local ebChanged, nEb = imgui.slider_float("Scope Exposure Bias (stops)", Config.scopeExposureBias or 0.0, -5.0, 10.0, "%.2f")
             if ebChanged then
                 Config.scopeExposureBias = nEb
@@ -3809,6 +3853,14 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
 
         -- Red Dot Sight Settings
         if imgui.tree_node("Red Dot Sight Settings") then
+            -- Russian tube collimator (ColimScope_Ru_02_*): the dot on the looking eye's line along the sight line, so it
+            -- stays on the target when the head moves (Base/scope.lua place_colim_dot; contributed by a player, on by default).
+            -- Needs both eyes' views: under AFW the dot stays fixed on the glass.
+            local cdChanged, newCD = imgui.checkbox("Russian tube collimator: red dot without parallax", Config.colimDotNoParallax == true)
+            if cdChanged then Config.colimDotNoParallax = newCD; Config:save() end
+            imgui.text("Only the eye looking through the tube sees the dot, and it stays on the target as your head moves.")
+            imgui.text("Off: the dot is fixed on the glass. Not under AFW (the dot stays fixed there).")
+            imgui.separator()
             if currentScopeName then
                 imgui.text("Scope: " .. currentScopeName)
             else

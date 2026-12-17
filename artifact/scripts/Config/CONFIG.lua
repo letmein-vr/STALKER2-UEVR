@@ -80,8 +80,10 @@ Config = {
 
     -- Holster variables
 	scopeBrightnessAmplifier = 1.0,
-	scopeExposureBias = 0.0,          -- PiP capture AutoExposureBias override (stops, pre-tonemap); per-scope via scopeProfiles.scopeExposureBias
+	scopeExposureBias = 0.0,          -- scope picture exposure in stops (world exposure: picture gain; else the capture's AutoExposureBias); per-scope via scopeProfiles.scopeExposureBias
 	scopeBrightnessMigratedToneMapped = false, -- one-shot: reset per-scope brightness after the capture-source change (see migration at end of file)
+	scopeWorldExposure = true,        -- scope picture in the world's light units (raw scene light, fixed exposure): the main exposure treats it like the world, brightness ~1 everywhere
+	scopeBrightnessMigratedWorldExposure = false, -- one-shot: reset per-scope brightness/bias tuned for the old tonemapped picture (migration at end of file)
 	redDotBrightness = 150.0,
 	scopeDiameter = 0.024,
 	scopeMagnifier = 0.7,
@@ -110,6 +112,8 @@ Config = {
     redDotApertureCentreZ = 0.0,    -- Aperture ellipse centre vertical offset (UU)
     redDotProfiles = {},
     reflexEnabled = true,             -- enables reflex glass material fix AND the red dot reticule
+    colimDotNoParallax = true,        -- Russian tube collimator (ColimScope): dot on the looking eye's sight line, no parallax (Base/scope.lua; Debug Dev Config > Red Dot Sight Settings)
+    colimDotDepth = 0.0,              -- cm ahead of the glass for that dot, 0 = just behind the front of the sight (auto; no menu item, settings.json only)
     pipScopesEnabled = true,          -- enables PiP scope rendering (cylinder + SceneCaptureComponent2D)
     pipOnGlass = true,                -- PiP picture on the scope's own glass instead of the separate cylinder (Base/scope.lua)
     pipGlassCaptureRoll = 0.0,        -- scope camera roll (degrees) for the picture on the glass (cylinder mode uses 90)
@@ -306,7 +310,8 @@ Config = {
         assist     = 0.5,     -- 0..1: pull the throw direction toward where the player looks
         arc        = 8.0,     -- deg added upward
         spawnDist  = 20.0,    -- cm from the hand along the throw
-        animRate   = 20.0,    -- char + item mesh GlobalAnimRateScale from the release until the projectile appears
+        throwAnimRate = 3.0,  -- char + item mesh GlobalAnimRateScale from the release until the projectile appears
+                              -- (was animRate 20 until 2026-12-15: at ~20x the game never spawned underarm throws)
         catchUp    = true,    -- start the projectile where it would be after the game delay (max 0.15 s)
         stabilizeCamera = true, -- camera shake / camera animation modifiers off from the release until just after the launch
         debugLog   = false,   -- data/physical_throw_log.txt
@@ -584,6 +589,28 @@ if Config.scopeBrightnessMigratedToneMapped ~= true then
     Config:markDirty()
     Config:save()
     print("[Config] Migrated scope brightness to 1.0 for tonemapped capture (" .. n .. " profiles)")
+end
+
+-- Migration (2026-12-16): the scope picture now carries the world's light units (Config.scopeWorldExposure), so ~1.0
+-- is right in every light. The saved per-scope brightness (up to 100) and exposure bias (up to +1 stop) compensated
+-- for the old tonemapped picture and would now be far too bright; reset them to neutral exactly once.
+if Config.scopeBrightnessMigratedWorldExposure ~= true then
+    local n = 0
+    Config.scopeBrightnessAmplifier = 1.0
+    Config.scopeExposureBias = 0.0
+    if type(Config.scopeProfiles) == "table" then
+        for _, prof in pairs(Config.scopeProfiles) do
+            if type(prof) == "table" and (prof.scopeBrightness ~= nil or prof.scopeExposureBias ~= nil) then
+                if prof.scopeBrightness ~= nil then prof.scopeBrightness = 1.0 end
+                if prof.scopeExposureBias ~= nil then prof.scopeExposureBias = 0.0 end
+                n = n + 1
+            end
+        end
+    end
+    Config.scopeBrightnessMigratedWorldExposure = true
+    Config:markDirty()
+    Config:save()
+    pcall(function() uevr.params.functions.log_info("[Config] Reset scope brightness/exposure for the world-exposure picture (" .. n .. " profiles)") end)
 end
 
 return Config

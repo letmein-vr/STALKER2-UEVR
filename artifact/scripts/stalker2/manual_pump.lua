@@ -338,7 +338,14 @@ local function spawnShell(L)
         local k = jitter()
         local v = kismet_math_library:TransformDirection(offT, uevrUtils.vector(e.vel[1] * k, e.vel[2] * k, e.vel[3] * k))
         local r = kismet_math_library:Quat_Rotator(w.Rotation)
+        -- the shell's traces ignore the player and the shotgun's own actor (it starts at the ejection port)
+        local ignore = { pawn }
+        pcall(function()
+            local owner = cur.wm:GetOwner()
+            if owner ~= nil and owner:get_address() ~= pawn:get_address() then ignore[#ignore + 1] = owner end
+        end)
         local s = {
+            ignore = ignore,
             comp = comp,
             pos = { X = w.Translation.X, Y = w.Translation.Y, Z = w.Translation.Z },
             vel = { X = v.X + gunVel.X, Y = v.Y + gunVel.Y, Z = v.Z + gunVel.Z + EJECT_LIFT_CMS * jitter() },
@@ -366,8 +373,10 @@ local function stepShell(s, now, dt, pawn)
     if dist > 0.01 then
         local hit = nil
         pcall(function()
+            -- (until 2026-12-15 this trace silently never hit: uevrUtils.getLineTraceHitResult threw on these
+            -- uevrUtils.vector() arguments - fixed in the library - so the shell never bounced)
             local h = uevrUtils.getLineTraceHitResult(uevrUtils.vector(s.pos.X, s.pos.Y, s.pos.Z),
-                uevrUtils.vector(dx / dist, dy / dist, dz / dist), 0, false, { pawn }, nil, dist + SHELL_RADIUS)
+                uevrUtils.vector(dx / dist, dy / dist, dz / dist), 0, false, s.ignore or { pawn }, nil, dist + SHELL_RADIUS)
             if h ~= nil then
                 hit = { loc = { X = h.Location.X, Y = h.Location.Y, Z = h.Location.Z },
                     n = { X = h.ImpactNormal.X, Y = h.ImpactNormal.Y, Z = h.ImpactNormal.Z } }

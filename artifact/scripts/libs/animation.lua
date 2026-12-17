@@ -582,13 +582,18 @@ end
 -- What getBoneSpaceLocalTransform computes, for initializeBones only: the parent transform is returned for the
 -- write (it was read twice per bone), and the rotation (TransformRotation + two rotators) is only extracted when
 -- the caller does not override it. Location/scale are the shared scratch objects.
+-- COMPONENT space, not world (2026-12-16): FTransform keeps a scale per axis without shear, so with a non-uniform
+-- component scale a world-space write lands child bones at the wrong offset. A hand re-attached while its scale was
+-- 20:1 got every finger joint stretched x20 sideways, and only the scale was reset afterwards, so it stayed mangled.
+-- In component space the component's own transform cancels out.
+local INIT_BONE_SPACE = 1 -- EBoneSpaces::ComponentSpace
 local function readBoneLocalParts(component, boneFName, needRotation, needLocationOrScale)
 	local scratch = getInitScratch()
-	local parentTransform = component:GetBoneTransformByName(getCachedParentBone(component, boneFName), 0)
+	local parentTransform = component:GetBoneTransformByName(getCachedParentBone(component, boneFName), INIT_BONE_SPACE)
 	if not needRotation and not needLocationOrScale then
 		return nil, nil, nil, parentTransform
 	end
-	local wTransform = component:GetBoneTransformByName(boneFName, 0)
+	local wTransform = component:GetBoneTransformByName(boneFName, INIT_BONE_SPACE)
 	local localTransform = kismet_math_library:ComposeTransforms(wTransform, kismet_math_library:InvertTransform(parentTransform))
 	local rotation = nil
 	if needLocationOrScale then
@@ -641,7 +646,7 @@ function M.initializeBones(skeletalMeshComponent, initialTransform)
 						localTransform.Rotation.W = q.w
 					end
 					local wTransform = kismet_math_library:ComposeTransforms(localTransform, parentTransform)
-					skeletalMeshComponent:SetBoneTransformByName(boneFName, wTransform, 0)
+					skeletalMeshComponent:SetBoneTransformByName(boneFName, wTransform, INIT_BONE_SPACE)
 				end
 			else
 				M.print("initializeBones: skipping bone " .. tostring(boneName) .. " (nil transform part)", LogLevel.Warning)

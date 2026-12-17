@@ -3745,8 +3745,20 @@ function M.getCleanHitResult(hitResult)
 	return nil
 end
 
+-- The origin / direction may be M.vector() results (FVector StructObjects, which have no + or *) or UEVR Vector3d /
+-- Vector3f values (what engine calls return): both are copied into new Vector3d values before the end point is
+-- computed. (2026-12-15: with StructObject arguments the end-point line threw, so every pcall'd caller - physical
+-- throws, the shotgun shell, aim assist - silently got "no hit".)
+local function traceVector(v)
+	local x = (v.X ~= nil) and v.X or v.x
+	local y = (v.Y ~= nil) and v.Y or v.y
+	local z = (v.Z ~= nil) and v.Z or v.z
+	return Vector3d.new(x or 0.0, y or 0.0, z or 0.0)
+end
+
 function M.getLineTraceHitResult(originPosition, originDirection, collisionChannel, traceComplex, ignoreActors, minHitDistance, maxTraceDistance, includeFullDetails)
 	if originPosition ~= nil and originDirection ~= nil then
+		originPosition, originDirection = traceVector(originPosition), traceVector(originDirection)
 		if maxTraceDistance == nil then maxTraceDistance = 8192.0 end
 		local endLocation = originPosition + (originDirection * maxTraceDistance)
 		local ignore_actors = ignoreActors or {}

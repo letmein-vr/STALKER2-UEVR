@@ -22,6 +22,27 @@ local widget3d_blendmode_set = false
 
 local function diag(_) end  -- diagnostic logging removed
 local EMPTY_PROFILE = {} -- read-only "no per-scope profile" (update_scope_state used to allocate one per frame)
+
+-- Scope picture exposure (2026-12-16, Config.scopeWorldExposure, default on). The picture is an EMISSIVE surface in
+-- the world (scope glass / PiP cylinder), so the main view's auto-exposure scales it like everything else. Stalker 2
+-- lights in physical units: a tonemapped 0..1 capture (FinalColorHDR) was thousands of times dimmer than the daylit
+-- world around it and far too bright indoors, so no fixed brightness multiplier could ever fit (saved values had
+-- climbed to the slider's 100 and were still dark outdoors). On: the capture outputs raw scene light
+-- (SceneColorHDRNoAlpha) at a fixed exposure, so it carries the world's own units and the main exposure treats it
+-- exactly like the world - multiplier ~1 everywhere. Live-tested: fixed exposure matched the wall around the scope.
+local function world_exposure()
+    return Config.scopeWorldExposure ~= false
+end
+
+-- Emissive gain for the picture: brightness x 2^bias. With world exposure the capture's own exposure is fixed, so the
+-- exposure bias (stops) acts here instead of on the capture.
+local function picture_gain(brightness)
+    local b = tonumber(brightness or Config.scopeBrightnessAmplifier) or 1.0
+    if world_exposure() then
+        b = b * 2 ^ (tonumber(Config.scopeExposureBias) or 0.0)
+    end
+    return b
+end
 -- Scope camera lifecycle log (2026-10-17): one line per create / destroy with the reason, to find why a single
 -- scope raise created and destroyed extra cameras. print() never reaches log.txt on this build; log_info does.
 local function scc_log(msg)
@@ -247,7 +268,7 @@ function ScopeController:spawn_scope_plane(world, owner, pos, rt)
             local okTex, errTex = pcall(function() self.scope_material:SetTextureParameterValue("LinearColor", rt) end)
             if not okTex then print("[Scope] SetTextureParameterValue(LinearColor) failed: " .. tostring(errTex)) end
             local color = StructObject.new(self.flinearColor_c)
-            local initIntensity = Config.scopeBrightnessAmplifier or 1.0
+            local initIntensity = picture_gain()
             color.R = initIntensity
             color.G = initIntensity
             color.B = initIntensity
@@ -642,10 +663,11 @@ end
 function ScopeController:SetScopeBrightness(value)
     if self.scope_material then
         local color = StructObject.new(self.flinearColor_c)
+        value = picture_gain(value)
         color.R = value
         color.G = value
         color.B = value
-        color.A = value
+        color.A = 1.0
         self.scope_material:SetVectorParameterValue("Color", color)
     end
 end
@@ -725,6 +747,34 @@ local function setpp(obj, name, value)
     return ok
 end
 
+-- Capture source + exposure for the scope picture. Applied at spawn and again on the live capture when the dev
+-- option (Config.scopeWorldExposure) or the exposure bias changes.
+local function apply_capture_exposure(comp)
+    if world_exposure() then
+        -- SCS_SceneColorHDRNoAlpha (1): raw scene light before the capture's post-process chain, at a FIXED exposure
+        -- (manual, bias 0, no physical camera), so it keeps the world's light units and the main view's exposure +
+        -- tonemapper treat the picture like the world around it. The fixed exposure is the key part: the earlier
+        -- use of this source (dropped 2026-09-08 as "blown out in daylight, black at night") ran the capture's own
+        -- auto-exposure. Live-tested 2026-12-16: correct colours (FinalColorHDR with the tone curve off went cyan).
+        setp(comp, "CaptureSource", 1)
+        setpp(comp, "bOverride_AutoExposureMethod", true)
+        setpp(comp, "AutoExposureMethod", 2) -- AEM_Manual
+        setpp(comp, "bOverride_AutoExposureApplyPhysicalCameraExposure", true)
+        setpp(comp, "AutoExposureApplyPhysicalCameraExposure", false)
+        setpp(comp, "bOverride_AutoExposureBias", true)
+        setpp(comp, "AutoExposureBias", 0.0) -- the bias acts on the picture gain instead (picture_gain)
+    else
+        -- SCS_FinalColorHDR (8): capture AFTER the post-process chain, with the scope's own auto-exposure (history
+        -- kept alive by bAlwaysPersistRenderingState), tonemapper and colour grading. Tonemapped 0..1 output, so the
+        -- brightness multiplier has to make up the gap to the world's exposure (the pre-2026-12-16 behaviour).
+        setp(comp, "CaptureSource", 8)
+        setpp(comp, "bOverride_AutoExposureMethod", false)
+        setpp(comp, "bOverride_AutoExposureApplyPhysicalCameraExposure", false)
+        setpp(comp, "bOverride_AutoExposureBias", true)
+        setpp(comp, "AutoExposureBias", tonumber(Config.scopeExposureBias) or 0.0)
+    end
+end
+
 function ScopeController:spawn_scene_capture_component(world, owner, pos, fov, rt)
     self:invalidate_vis_cache() -- a new component: the write-on-change visibility must write it
     diag("[Scope-Diag] spawn_scene_capture_component: ENTER")
@@ -750,14 +800,8 @@ function ScopeController:spawn_scene_capture_component(world, owner, pos, fov, r
     setp(comp, "bUseRayTracingIfEnabled", false)
     setp(comp, "bAlwaysPersistRenderingState", true)
     setp(comp, "bEnableVolumetricCloudsCapture", false)
-    -- SCS_FinalColorHDR (8): capture AFTER the post-process chain, so the scope view carries the
-    -- game's auto-exposure (adapting to what the SCOPE sees, with its own history kept alive by
-    -- bAlwaysPersistRenderingState), tonemapper and colour grading. The previous source,
-    -- SCS_SceneColorHDRNoAlpha (1), was raw pre-tonemap radiance: blown out in daylight, black
-    -- at night, hence the 0.02-1.3 per-scope brightness hacks (reset to 1.0 by the CONFIG.lua
-    -- migration dated 2026-09-08). Also makes the bloom/vignette/motion-blur overrides above
-    -- actually take effect - they are post-process stages the old source never ran.
-    setp(comp, "CaptureSource", 8)
+    -- Capture source + exposure: world-referred picture by default (see world_exposure at the top of the file).
+    apply_capture_exposure(comp)
 
     -- post processing (every override is a plain UPROPERTY on FPostProcessSettings)
     setpp(comp, "bOverride_MotionBlurAmount", true)
@@ -772,10 +816,6 @@ function ScopeController:spawn_scene_capture_component(world, owner, pos, fov, r
     setpp(comp, "LensFlareIntensity", 0.0)
     setpp(comp, "bOverride_VignetteIntensity", true)
     setpp(comp, "VignetteIntensity", 0.0)
-
-    -- Exposure bias (2026-09-23): pre-tonemap brightness in stops, per scope via Config.scopeExposureBias.
-    setpp(comp, "bOverride_AutoExposureBias", true)
-    setpp(comp, "AutoExposureBias", tonumber(Config.scopeExposureBias) or 0.0)
 
     -- Internal resolution scale for the capture (2026-09-08). Verified live that the override is
     -- accepted on this build (read back 75 / true). Cheaper than a full 512x512 render; at this
@@ -811,13 +851,16 @@ function ScopeController:spawn_scene_capture_component(world, owner, pos, fov, r
     diag("[Scope-Diag] spawn_scene_capture_component: EXIT")
 end
 
--- Live update of the capture's AutoExposureBias override (stops). Also applied at capture spawn.
--- Defined after setpp (a file-local) so the reference resolves.
+-- Live update after the exposure bias (Config.scopeExposureBias, stops) or the world-exposure option changed.
+-- World exposure: the bias is part of the picture gain (glass DMI re-applies itself on the changed gain; the
+-- cylinder is set here). Otherwise it is the capture's AutoExposureBias. Defined after setpp (a file-local).
 function ScopeController:SetScopeExposureBias(value)
+    if value ~= nil then Config.scopeExposureBias = tonumber(value) or 0.0 end
     if self.scene_capture_component and utils.validate_object(self.scene_capture_component) then
-        setpp(self.scene_capture_component, "bOverride_AutoExposureBias", true)
-        setpp(self.scene_capture_component, "AutoExposureBias", tonumber(value) or 0.0)
+        apply_capture_exposure(self.scene_capture_component)
     end
+    self:SetScopeBrightness(Config.scopeBrightnessAmplifier)
+    self.glass_pic_key = nil
 end
 function ScopeController:spawn_scope(game_engine, pawn)
     local viewport = game_engine.GameViewport
@@ -1002,6 +1045,11 @@ local COLIM_HIDE_SLOTS = {
     ["SM_Wpn_ColimScope_Ru_02_01"] = { 1, 2, 4, 5 },
 }
 local colimTransparentRT = nil
+local colimDumpedAsset = nil -- the last ColimScope asset whose material slots went to log.txt
+
+local function colim_log(msg)
+    pcall(function() uevr.params.functions.log_info("[ColimDot] " .. tostring(msg)) end)
+end
 
 -- 4x4 render target cleared to (0,0,0,0): the translucent widget material takes its opacity from this texture.
 -- Created through uevrUtils.createRenderTarget2D (see get_render_target) and only after the post-load warmup.
@@ -1023,13 +1071,33 @@ function ScopeController:hide_reflex_glass(mesh)
     local asset = mesh.StaticMesh and mesh.StaticMesh:get_fname():to_string() or ""
     local slots = COLIM_HIDE_SLOTS[asset]
     if slots == nil then
-        -- another ColimScope variant: glass + mark slots by material name
+        -- another ColimScope variant (the same sight on another weapon: _02_03 on the Val / Lavina, ...). Every variant
+        -- logged so far has _02_01's layout - 0 body, 1 glass, 2 inner tube, 3 Mount_xx, 4 glass, 5 mark - so: glass,
+        -- lens and mark slots by material name, plus the inner tube, a later slot with the body's (slot 0) material.
+        -- The game's materials there are dynamic instances with a numeric suffix (MID_MI_Wpn_ColimScope_Ru_02_2147454122),
+        -- so names are compared without it. The mount (..._Mount_03_...) keeps its own name and stays.
         slots = {}
+        local function base(nm) return (nm:gsub("_%d+$", "")) end
+        local s0 = mesh:GetMaterial(0)
+        local bodyName = s0 and base(s0:get_fname():to_string()) or nil
         for slot = 0, mesh:GetNumMaterials() - 1 do
             local sm = mesh:GetMaterial(slot)
-            local nm = sm and sm:get_fname():to_string():lower() or ""
-            if nm:find("glass", 1, true) or nm:find("mark", 1, true) then table.insert(slots, slot) end
+            local raw = sm and sm:get_fname():to_string() or ""
+            local nm = raw:lower()
+            if nm:find("glass", 1, true) or nm:find("lens", 1, true) or nm:find("mark", 1, true)
+               or (slot > 0 and bodyName ~= nil and base(raw) == bodyName) then
+                table.insert(slots, slot)
+            end
         end
+    end
+    if colimDumpedAsset ~= asset then
+        colimDumpedAsset = asset
+        local parts = {}
+        for slot = 0, mesh:GetNumMaterials() - 1 do
+            local sm = mesh:GetMaterial(slot)
+            parts[#parts + 1] = slot .. "=" .. (sm and sm:get_fname():to_string() or "nil")
+        end
+        colim_log(asset .. " material slots: " .. table.concat(parts, ", ") .. "; hiding slots " .. table.concat(slots, ","))
     end
     local clear = StructObject.new(self.flinearColor_c)
     clear.R = 1.0; clear.G = 1.0; clear.B = 1.0; clear.A = 0.0
@@ -1052,9 +1120,178 @@ function ScopeController:hide_reflex_glass(mesh)
     return all
 end
 
+-- Parallax-free dot (2026-12-14, contributed by a player; Config.colimDotNoParallax, on by default since 2026-12-16:
+-- Debug Dev Config > Red Dot Sight Settings). It needs both eyes' views: under AFW (view 0 only) the dot stays fixed on the glass, see
+-- COLIM_VIEW1_STALE_S. A dot fixed on the glass works like an
+-- aperture sight: where it sits on the target depends on where the eye is. A real collimator's dot is an image at
+-- infinity: the eye that looks through the tube sees it along the sight line wherever that eye is in the tube, and
+-- the other eye does not see it. Here, every frame, the dot is put on the line from the eye that looks through the
+-- tube, parallel to the sight line, deep in the tube near its front end. That eye sees it exactly along the sight
+-- line; the other eye, outside the tube, has the tube's wall in the way. The eye positions are UEVR's own per-eye view
+-- locations (on_post_calculate_stereo_view_offset), and the dot is placed in that callback after the right eye's
+-- view, when the weapon has its final place for the frame (the callback is registered on first use, so it runs after
+-- the ones registered at load, basic.lua's weapon move among them). The sight line runs from the old dot's place on
+-- the glass to the point COLIM_ZERO_CM down the bore (the Muzzle socket's X axis, the axis the PiP scope camera looks
+-- along): the sight is zeroed there. Config.colimDotNoParallax = false brings back the dot fixed on the glass.
+-- (An earlier version put the dot on the target with a line trace: both eyes saw it, and next to a wall the tube
+-- hid it. It also showed that uevrUtils.getLineTraceHitResult fails on uevrUtils.vector() arguments.)
+local COLIM_REF_CM        = 15.0    -- the profile's dot scale is the size seen from this far (cm), as on the glass
+local COLIM_ZERO_CM       = 5000.0  -- the sight line crosses the bore this far out (zeroed at 50 m)
+local COLIM_APERTURE_CM   = 1.5     -- an eye farther off the sight line sees no dot (about the tube's inner radius)
+local COLIM_EYE_MAX_CM    = 60.0    -- an eye farther behind the glass sees no dot
+local COLIM_FRONT_GAP_CM  = 1.5     -- the dot this far behind the front of the sight's bounding box
+local COLIM_DEPTH_DEFAULT = 6.0     -- cm ahead of the old dot when the sight's bounds give nothing usable
+local COLIM_LOG_S         = 3.0     -- seconds between diagnostic lines in log.txt
+local COLIM_STALE_S       = 0.5     -- the callback leaves the dot alone when Update has not refreshed it for this long
+local COLIM_VIEW1_STALE_S = 1.0     -- no right-eye view for this long (AFW: view 0 only) = the dot stays fixed on the glass
+
+local colimActive = nil        -- the ScopeController whose ColimScope dot follows the eyes (nil: none)
+local colimEyes = {}           -- [0] left, [1] right: the latest view locations
+local colimCallbackSet = false
+local colimLastRightView = -100.0 -- os.clock() of the latest right-eye view (view_index 1)
+
+local function cv_new(x, y, z) return { X = x, Y = y, Z = z } end
+local function cv_sub(a, b) return cv_new(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end
+local function cv_dot(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end
+local function cv_len(a) return math.sqrt(cv_dot(a, a)) end
+local function cv_mad(a, b, s) return cv_new(a.X + b.X * s, a.Y + b.Y * s, a.Z + b.Z * s) end
+
+-- How far (cm) an eye is from the line through o along z; nil when it is not behind o within reach.
+local function colim_eye_offset(eye, o, z)
+    local v = cv_sub(eye, o)
+    local along = cv_dot(v, z)
+    if along > 0 or along < -COLIM_EYE_MAX_CM then return nil end
+    return cv_len(cv_mad(v, z, -along))
+end
+
+local function colim_view_callback(device, view_index, world_to_meters, position, rotation, is_double)
+    if view_index ~= 0 and view_index ~= 1 then return end
+    colimEyes[view_index] = cv_new(position.x, position.y, position.z)
+    if view_index == 1 then colimLastRightView = os.clock() end
+    if view_index == 1 and colimActive ~= nil then
+        local ctl = colimActive
+        local ok, err = pcall(function() ctl:place_colim_dot() end)
+        if not ok then ctl:colim_error(err) end
+    end
+end
+
+function ScopeController:colim_error(msg)
+    if (self.colim_err_time or 0) + COLIM_LOG_S <= os.clock() then
+        self.colim_err_time = os.clock()
+        colim_log("error: " .. tostring(msg))
+    end
+end
+
+function ScopeController:set_colim_dot_shown(shown)
+    if self.colim_dot_shown == shown then return end
+    self.colim_dot_shown = shown
+    self.colim_dot:SetVisibility(shown)
+    if shown then self.colim_dot:SetHiddenInGame(false) end
+end
+
+-- cm from o along z to just behind the front of the sight mesh's bounding box (once per sight mesh)
+function ScopeController:colim_front_depth(mesh, o, z)
+    local addr = mesh:get_address()
+    if self.colim_depth_addr == addr and self.colim_depth ~= nil then return self.colim_depth end
+    local front = nil
+    pcall(function()
+        local box = mesh.StaticMesh:GetBoundingBox()
+        local c = mesh:K2_GetComponentLocation()
+        local f, r, u = mesh:GetForwardVector(), mesh:GetRightVector(), mesh:GetUpVector()
+        for _, x in ipairs({ box.Min.X, box.Max.X }) do
+            for _, y in ipairs({ box.Min.Y, box.Max.Y }) do
+                for _, w in ipairs({ box.Min.Z, box.Max.Z }) do
+                    local pt = cv_new(c.X + f.X * x + r.X * y + u.X * w,
+                                      c.Y + f.Y * x + r.Y * y + u.Y * w,
+                                      c.Z + f.Z * x + r.Z * y + u.Z * w)
+                    local s = cv_dot(cv_sub(pt, o), z)
+                    if front == nil or s > front then front = s end
+                end
+            end
+        end
+    end)
+    local depth = front and (front - COLIM_FRONT_GAP_CM) or nil
+    if depth == nil or depth < 2.0 or depth > 30.0 then depth = COLIM_DEPTH_DEFAULT end
+    self.colim_depth_addr = addr
+    self.colim_depth = depth
+    colim_log(string.format("front of the sight's bounds %s cm ahead of the old dot; the dot goes %.1f cm ahead",
+        front and string.format("%.1f", front) or "unknown", depth))
+    return depth
+end
+
+-- One frame of the parallax-free dot (from colim_view_callback, after the right eye's view).
+function ScopeController:place_colim_dot()
+    if (self.colim_update_clock or 0) + COLIM_STALE_S < os.clock() then return end
+    local dot, mesh, weapon_mesh, c = self.colim_dot, self.scope_mesh, self.colim_weapon_mesh, self.colim_params
+    if c == nil or not uevrUtils.validate_object(dot) or not uevrUtils.validate_object(mesh) then return end
+    local km = self.KismetMathLibrary
+    local eyeL, eyeR = colimEyes[0], colimEyes[1]
+    if km == nil or eyeL == nil or eyeR == nil then return end
+
+    -- the old dot's place on the glass: the sight line starts there
+    local sn = uevrUtils.fname_from_string(self.colim_dot_socket or "")
+    local sl = mesh:GetSocketLocation(sn)
+    local sr = mesh:GetSocketRotation(sn)
+    local fx, ry, uz = km:GetForwardVector(sr), km:GetRightVector(sr), km:GetUpVector(sr)
+    local o = cv_new(sl.X + fx.X * c.ox + ry.X * c.oy + uz.X * c.oz,
+                     sl.Y + fx.Y * c.ox + ry.Y * c.oy + uz.Y * c.oz,
+                     sl.Z + fx.Z * c.ox + ry.Z * c.oy + uz.Z * c.oz)
+
+    -- the bore: the weapon mesh's Muzzle socket (looked up once per weapon mesh); without it the sight's own X axis
+    if weapon_mesh ~= nil and not uevrUtils.validate_object(weapon_mesh) then weapon_mesh = nil end
+    local addr = weapon_mesh and weapon_mesh:get_address() or nil
+    if addr ~= self.colim_muzzle_addr then
+        self.colim_muzzle_addr = addr
+        self.colim_has_muzzle = false
+        pcall(function()
+            self.colim_has_muzzle = weapon_mesh:DoesSocketExist(uevrUtils.fname_from_string("Muzzle")) == true
+        end)
+        colim_log("weapon mesh " .. tostring(addr) .. ": Muzzle socket " .. (self.colim_has_muzzle and "found" or "missing, the sight's X axis is used"))
+    end
+    local m, a = o, cv_new(fx.X, fx.Y, fx.Z)
+    if self.colim_has_muzzle then
+        local mn = uevrUtils.fname_from_string("Muzzle")
+        local ml = weapon_mesh:GetSocketLocation(mn)
+        local mf = km:GetForwardVector(weapon_mesh:GetSocketRotation(mn))
+        m, a = cv_new(ml.X, ml.Y, ml.Z), cv_new(mf.X, mf.Y, mf.Z)
+    end
+    -- the sight line, zeroed: from o to the bore COLIM_ZERO_CM out
+    local zv = cv_sub(cv_mad(m, a, COLIM_ZERO_CM), o)
+    local zl = cv_len(zv)
+    if zl < 1.0 then return end
+    local z = cv_new(zv.X / zl, zv.Y / zl, zv.Z / zl)
+
+    -- the eye that looks through the tube: the one nearer the sight line, if near enough
+    local offL = colim_eye_offset(eyeL, o, z)
+    local offR = colim_eye_offset(eyeR, o, z)
+    local eye, off = nil, nil
+    if offL ~= nil and (offR == nil or offL <= offR) then
+        eye, off = eyeL, offL
+    elseif offR ~= nil then
+        eye, off = eyeR, offR
+    end
+    local see = off ~= nil and off <= c.aperture
+
+    local depth, t = nil, nil
+    if see then
+        local userDepth = Config.colimDotDepth or 0.0
+        depth = userDepth > 0.0 and userDepth or self:colim_front_depth(mesh, o, z)
+        -- across the sight line `depth` ahead of o; the dot where that eye's line along the sight line meets it
+        t = cv_dot(cv_sub(o, eye), z) + depth
+        local pos = cv_mad(eye, z, t)
+        local k = t / COLIM_REF_CM
+        if self.colim_scale_vec == nil then self.colim_scale_vec = Vector3d.new(0, 0, 0) end
+        dot:SetWorldScale3D(self.colim_scale_vec:set(c.sx * k, c.sy * k, c.sz * k))
+        dot:K2_SetWorldLocation(self.temp_vec3:set(pos.X, pos.Y, pos.Z), false, self.reusable_hit_result, false)
+    end
+    self:set_colim_dot_shown(see)
+end
+
 -- The plain dot: a small sphere on the sight's OpticCutoutSocket (its root if the socket is missing), offsets / size /
--- brightness from Config.redDotProfiles[<asset>] (Debug Dev Config > Red Dot Sight Settings), always visible.
-function ScopeController:update_colim_dot()
+-- brightness from Config.redDotProfiles[<asset>] (Debug Dev Config > Red Dot Sight Settings). With
+-- Config.colimDotNoParallax on (and right-eye views coming) place_colim_dot puts it every frame from the stereo view
+-- callback; otherwise it stays on the glass, always visible.
+function ScopeController:update_colim_dot(weapon_mesh)
     local mesh = self.scope_mesh
     if not uevrUtils.validate_object(self.colim_dot) then
         self.colim_dot = uevrUtils.createStaticMeshComponent("StaticMesh /Engine/EngineMeshes/Sphere.Sphere")
@@ -1073,31 +1310,68 @@ function ScopeController:update_colim_dot()
         self.colim_dot:K2_AttachToComponent(mesh, uevrUtils.fname_from_string(socket), 2, 2, 1, true)
         self.colim_dot:SetVisibility(true)
         self.colim_dot:SetHiddenInGame(false)
+        self.colim_dot_shown = true
+        self.colim_dot_socket = socket
         self.colim_dot_parent = mesh
         self.colim_dot_key = nil
+        self.colim_depth_addr = nil
+        colim_log(string.format("attached to %s, socket '%s', dot without parallax %s",
+            mesh.StaticMesh and uevrUtils.getShortName(mesh.StaticMesh) or "?", socket, tostring(Config.colimDotNoParallax == true)))
     end
     local name = mesh.StaticMesh and uevrUtils.getShortName(mesh.StaticMesh) or ""
-    local p = (Config.redDotProfiles and Config.redDotProfiles[name]) or {}
+    local profiles = Config.redDotProfiles or {}
+    local p = profiles[name]
+    if p == nil and name:find("ColimScope_Ru_02", 1, true) then
+        -- the same sight on another weapon (_02_03 on the Val / Lavina): the tuned _02_01 dot, not the 10x global size
+        p = profiles["SM_Wpn_ColimScope_Ru_02_01"]
+    end
+    p = p or {}
     local sx = p.scaleX or p.size or Config.redDotSize or 0.007
     local sy = p.scaleY or p.size or Config.redDotSize or 0.007
     local sz = p.scaleZ or p.size or Config.redDotSize or 0.007
     local ox, oy, oz = p.offsetX or 0.0, p.offsetY or 0.0, p.offsetZ or 0.0
     local b = p.brightness or Config.redDotBrightness or 150.0
-    local key = string.format("%g|%g|%g|%g|%g|%g|%g", sx, sy, sz, ox, oy, oz, b)
-    if key == self.colim_dot_key then return end
-    self.colim_dot_key = key
-    self.colim_dot:SetWorldScale3D(uevrUtils.vector(sx, sy, sz))
-    self.colim_dot:K2_SetRelativeLocation(uevrUtils.vector(ox, oy, oz), false, self.reusable_hit_result, false)
-    if self.colim_dot_material then
-        local c = StructObject.new(self.flinearColor_c)
-        c.R = b; c.G = 0.0; c.B = 0.0; c.A = 1.0
-        for _, pn in ipairs({ "EmissiveColor", "Color", "BaseColor", "Tint", "TintColorAndOpacity" }) do
-            pcall(function() self.colim_dot_material:SetVectorParameterValue(pn, c) end)
+    -- The parallax-free dot is placed after the right eye's view. Under AFW only view 0 comes, so it would never be
+    -- placed: the dot stays fixed on the glass until right-eye views arrive (also for the first frame after switching
+    -- the option on). The callback is registered as soon as the option is on, so those views can be seen.
+    local wanted = Config.colimDotNoParallax == true
+    if wanted and not colimCallbackSet then
+        colimCallbackSet = true
+        uevr.sdk.callbacks.on_post_calculate_stereo_view_offset(colim_view_callback)
+        colim_log("stereo view callback registered")
+    end
+    local noParallax = wanted and (os.clock() - colimLastRightView) < COLIM_VIEW1_STALE_S
+    local key = string.format("%s|%g|%g|%g|%g|%g|%g|%g", tostring(noParallax), sx, sy, sz, ox, oy, oz, b)
+    if key ~= self.colim_dot_key then
+        self.colim_dot_key = key
+        if not noParallax then
+            self.colim_dot:SetWorldScale3D(uevrUtils.vector(sx, sy, sz))
+            self.colim_dot:K2_SetRelativeLocation(uevrUtils.vector(ox, oy, oz), false, self.reusable_hit_result, false)
+            self:set_colim_dot_shown(true)
         end
+        if self.colim_dot_material then
+            local c = StructObject.new(self.flinearColor_c)
+            c.R = b; c.G = 0.0; c.B = 0.0; c.A = 1.0
+            for _, pn in ipairs({ "EmissiveColor", "Color", "BaseColor", "Tint", "TintColorAndOpacity" }) do
+                pcall(function() self.colim_dot_material:SetVectorParameterValue(pn, c) end)
+            end
+        end
+    end
+    if noParallax then
+        local c = self.colim_params or {}
+        c.sx, c.sy, c.sz, c.ox, c.oy, c.oz = sx, sy, sz, ox, oy, oz
+        c.aperture = p.targetAperture or COLIM_APERTURE_CM
+        self.colim_params = c
+        self.colim_weapon_mesh = weapon_mesh
+        self.colim_update_clock = os.clock()
+        colimActive = self
+    elseif colimActive == self then
+        colimActive = nil
     end
 end
 
 function ScopeController:destroy_colim_dot()
+    if colimActive == self then colimActive = nil end
     if self.colim_dot and uevrUtils.validate_object(self.colim_dot) then
         pcall(function() self.colim_dot:K2_DestroyComponent(self.colim_dot) end)
     end
@@ -1105,6 +1379,11 @@ function ScopeController:destroy_colim_dot()
     self.colim_dot_material = nil
     self.colim_dot_parent = nil
     self.colim_dot_key = nil
+    self.colim_dot_shown = nil
+    self.colim_dot_socket = nil
+    self.colim_muzzle_addr = nil
+    self.colim_depth_addr = nil
+    self.colim_weapon_mesh = nil
 end
 
 -- Holds the game's original glass material of a slot we replace: an invisible component of ours carries it in its
@@ -1185,7 +1464,7 @@ function ScopeController:update_glass_picture(active)
         local okA, a = pcall(rt.get_address, rt)
         if okA then rt_addr = a end
     end
-    local b = active and (tonumber(Config.scopeBrightnessAmplifier) or 1.0) or 0.0
+    local b = active and picture_gain() or 0.0
     local bq = math.floor(b * 10000 + 0.5) -- the old key's %.4f resolution
     if self.glass_pic_key == nil or self.glass_pic_rt ~= rt_addr or self.glass_pic_b ~= bq or self.glass_pic_n ~= #live then
         self.glass_pic_key = true
@@ -1477,7 +1756,7 @@ function ScopeController:attach_components_to_weapon(weapon_mesh)
         pcall(function() self.scope_material:SetTextureParameterValue("LinearColor", self.render_target) end)
         pcall(function()
             local c = StructObject.new(self.flinearColor_c)
-            local b = Config.scopeBrightnessAmplifier or 1.0
+            local b = picture_gain()
             c.R = b; c.G = b; c.B = b; c.A = 1.0
             self.scope_material:SetVectorParameterValue("Color", c)
         end)
@@ -2206,7 +2485,7 @@ function ScopeController:Update(engine)
                 local ok, done = pcall(function() return self:hide_reflex_glass(self.scope_mesh) end)
                 if ok and done then self.colim_hidden_addr = addr end
             end
-            pcall(function() self:update_colim_dot() end)
+            pcall(function() self:update_colim_dot(weapon_mesh) end)
         elseif self.colim_dot ~= nil then
             self:destroy_colim_dot()
             self.colim_hidden_addr = nil
