@@ -102,6 +102,42 @@ local function fixDetectorVisibility(detector)
     end
 end
 
+-- Depth check while the detector is held (2026-12-18). The ForegroundFOVEnabled=0 fix used to run once, at the
+-- attach. Detectors with a screen (Veles, ...) get the screen material from the game on its own schedule: a
+-- transient MID (MID_MI_VelesScreen_N in /Engine/Transient) with ForegroundFOVEnabled written to 1.0 by the game.
+-- When that happened after the attach, the body had the fix and the screen did not: the screen drew at another
+-- depth than the detector ("sometimes"). Found live: body MID 0.0, screen MID 1.0 with an explicit override entry;
+-- written back to 0.0 it stayed (the game does not rewrite it every frame).
+-- So every check (0.2 s): any material whose value is not 0 gets the fix again, and the two component flags are
+-- re-checked. One log line per re-fix (at most one every 5 s) to see how often the game does this.
+local lastDepthRefixLog = 0
+local function verifyDetectorDepth(detector)
+    local slot, matName = nil, nil
+    pcall(function()
+        local mats = detector:GetMaterials()
+        if mats == nil then return end
+        local fn = uevrUtils.fname_from_string("ForegroundFOVEnabled")
+        for i, mat in ipairs(mats) do
+            if mat ~= nil and mat.K2_GetScalarParameterValue ~= nil and mat:K2_GetScalarParameterValue(fn) > 0.001 then
+                slot, matName = i - 1, mat:get_fname():to_string()
+                break
+            end
+        end
+    end)
+    if slot ~= nil then
+        pcall(function() uevrUtils.fixMeshFOV(detector, "ForegroundFOVEnabled", 0.0, true, false, false) end)
+        local now = os.clock()
+        if now - lastDepthRefixLog >= 5.0 then
+            lastDepthRefixLog = now
+            pcall(function()
+                uevr.params.functions.log_info(string.format("[DetectorAttach] depth fix re-applied: slot %d (%s) was back at the game value",
+                    slot, tostring(matName)))
+            end)
+        end
+    end
+    pcall(fixDetectorVisibility, detector)
+end
+
 --------------------------------------------------------------------------------
 -- Attach detector to left controller
 --------------------------------------------------------------------------------
@@ -246,6 +282,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
             return
         end
         if currentDetector.AttachParent == leftController then
+            verifyDetectorDepth(currentDetector)
             return -- Still attached
         end
 

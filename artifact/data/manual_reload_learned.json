@@ -2570,6 +2570,123 @@
    "rig": "SK_Skp",
    "version": 1
   },
+  "MG_fp_ak74_grenlaunch_reload": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -10.133,
+     41.421,
+     48.836
+    ],
+    "jnt_l_hand_index_02": [
+     8.693,
+     77.134,
+     -5.678
+    ],
+    "jnt_l_hand_index_03": [
+     -0.076,
+     39.21,
+     -1.596
+    ],
+    "jnt_l_hand_middle_01": [
+     -8.097,
+     54.109,
+     23.866
+    ],
+    "jnt_l_hand_middle_02": [
+     -2.262,
+     75.764,
+     -3.982
+    ],
+    "jnt_l_hand_middle_03": [
+     2.752,
+     15.856,
+     -7.922
+    ],
+    "jnt_l_hand_pinky_01": [
+     -8.711,
+     64.147,
+     5.947
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     31.378,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     -0.871,
+     26.012,
+     1.022
+    ],
+    "jnt_l_hand_ring_01": [
+     -21.564,
+     70.309,
+     11.145
+    ],
+    "jnt_l_hand_ring_02": [
+     -5.417,
+     42.214,
+     10.115
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     31.4,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -33.816,
+     -6.523,
+     -72.009
+    ],
+    "jnt_l_hand_thumb_02": [
+     9.139,
+     15.75,
+     -1.356
+    ],
+    "jnt_l_hand_thumb_03": [
+     -0.447,
+     21.113,
+     -3.546
+    ]
+   },
+   "frames": 128,
+   "item": {
+    "bone": "gl:jnt_bullet",
+    "grip": {
+     "q": {
+      "w": -0.284199,
+      "x": -0.230823,
+      "y": -0.833261,
+      "z": 0.414249
+     },
+     "t": {
+      "x": -4.758,
+      "y": 5.317,
+      "z": -5.47
+     }
+    },
+    "gripT": 1.673,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/items/ammo/SM_amm_gl_40mm_vog25_charge.SM_amm_gl_40mm_vog25_charge",
+    "meshLoc": [
+     0,
+     0,
+     0
+    ],
+    "meshRot": [
+     0,
+     0,
+     0
+    ],
+    "t0": 1.474,
+    "t1": 1.871,
+    "travel": 25.012
+   },
+   "launcher": true,
+   "montage": "MG_fp_ak74_grenlaunch_reload",
+   "rig": "SK_AK74",
+   "version": 1
+  },
   "MG_fp_ak74_reload": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -11993,6 +12110,255 @@
    "rig": "SK_integ",
    "version": 1
   },
+  "MG_fp_kharod_bucklaunch_reload": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     0.0,
+     0.963,
+     0.0
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     79.241,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     45.686,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.0,
+     6.466,
+     0.0
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     85.985,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     -2.272,
+     54.364,
+     -3.783
+    ],
+    "jnt_l_hand_pinky_01": [
+     0.0,
+     13.796,
+     0.0
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     27.007,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.796,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     0.0,
+     14.488,
+     0.0
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     73.525,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     61.607,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -29.903,
+     38.78,
+     -125.967
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.169,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     48.247,
+     0.0
+    ]
+   },
+   "frames": 125,
+   "item": {
+    "bone": "gl:jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.106429,
+      "x": -0.165073,
+      "y": 0.108751,
+      "z": 0.974361
+     },
+     "t": {
+      "x": -7.854,
+      "y": -4.512,
+      "z": -3.83
+     }
+    },
+    "gripT": 0.651,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/attaches/BuckLauncher/SK_gl02_bucklaunch.SK_gl02_bucklaunch",
+    "meshLoc": [
+     0,
+     0,
+     0
+    ],
+    "meshRot": [
+     0,
+     0,
+     0
+    ],
+    "t0": 0.476,
+    "t1": 0.842,
+    "travel": 13.376
+   },
+   "launcher": true,
+   "launcherTimes": {
+    "bolt": {
+     "first": 2.7268,
+     "last": 3.118,
+     "peak": 3.0529,
+     "travel": 10.196
+    },
+    "length": 4.166666507720947,
+    "mag": {
+     "first": 0.7561,
+     "last": 2.2263,
+     "peak": 1.2066,
+     "travel": 51.0268
+    }
+   },
+   "montage": "MG_fp_kharod_bucklaunch_reload",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_grenlaunch_reload": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     11.201,
+     6.51,
+     4.319
+    ],
+    "jnt_l_hand_index_02": [
+     -1.591,
+     73.708,
+     -6.809
+    ],
+    "jnt_l_hand_index_03": [
+     -0.537,
+     17.227,
+     -1.507
+    ],
+    "jnt_l_hand_middle_01": [
+     16.705,
+     58.83,
+     -0.339
+    ],
+    "jnt_l_hand_middle_02": [
+     0.944,
+     57.166,
+     -12.118
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     13.53,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     19.869,
+     79.158,
+     -4.904
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.362,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     -0.292,
+     -1.516,
+     1.31
+    ],
+    "jnt_l_hand_ring_01": [
+     3.962,
+     77.233,
+     -10.834
+    ],
+    "jnt_l_hand_ring_02": [
+     -0.39,
+     37.394,
+     10.493
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     12.262,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -46.232,
+     -0.794,
+     -81.699
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     16.767,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     15.818,
+     0.0
+    ]
+   },
+   "frames": 121,
+   "item": {
+    "bone": "gl:jnt_shutter",
+    "grip": {
+     "q": {
+      "w": 0.319699,
+      "x": -0.155014,
+      "y": 0.441188,
+      "z": -0.824087
+     },
+     "t": {
+      "x": -10.351,
+      "y": -5.296,
+      "z": -4.292
+     }
+    },
+    "gripT": 3.021,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/items/ammo/SM_amm_gl_40mm_m406_charge.SM_amm_gl_40mm_m406_charge",
+    "meshLoc": [
+     0,
+     0,
+     0
+    ],
+    "meshRot": [
+     0,
+     0,
+     0
+    ],
+    "t0": 2.884,
+    "t1": 3.18,
+    "travel": 10.899
+   },
+   "launcher": true,
+   "montage": "MG_fp_kharod_grenlaunch_reload",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
   "MG_fp_kharod_reload": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -12106,6 +12472,238 @@
     "travel": 31.731
    },
    "montage": "MG_fp_kharod_reload",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_Bucklaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -2.974,
+     32.05,
+     -1.105
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     64.187,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     -2.04,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     11.938,
+     65.532,
+     18.447
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     42.754,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     -5.089,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     15.833,
+     54.007,
+     2.963
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.35,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.255,
+     6.421,
+     0.163
+    ],
+    "jnt_l_hand_ring_01": [
+     13.008,
+     62.231,
+     5.682
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.457,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     -19.575,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -29.86,
+     33.12,
+     -85.838
+    ],
+    "jnt_l_hand_thumb_02": [
+     -0.004,
+     40.852,
+     0.011
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     21.906,
+     0.0
+    ]
+   },
+   "frames": 101,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.179972,
+      "x": 0.232557,
+      "y": 0.605412,
+      "z": -0.739563
+     },
+     "t": {
+      "x": -1.591,
+      "y": -0.247,
+      "z": -15.074
+     }
+    },
+    "gripT": 1.7,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_mag_full.SM_ar_m160_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.374,
+    "t1": 2.063,
+    "travel": 30.632
+   },
+   "montage": "MG_fp_kharod_reload_Bucklaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_GrenLaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -2.974,
+     32.05,
+     -1.105
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     64.187,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     -2.04,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     11.938,
+     65.532,
+     18.447
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     42.754,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     -5.089,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     15.833,
+     54.007,
+     2.963
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.362,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.255,
+     6.421,
+     0.163
+    ],
+    "jnt_l_hand_ring_01": [
+     13.008,
+     62.231,
+     5.682
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.457,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     -19.575,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -29.576,
+     33.15,
+     -85.897
+    ],
+    "jnt_l_hand_thumb_02": [
+     -0.004,
+     40.852,
+     0.011
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     20.82,
+     0.0
+    ]
+   },
+   "frames": 100,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.180144,
+      "x": 0.232749,
+      "y": 0.605387,
+      "z": -0.739689
+     },
+     "t": {
+      "x": -1.595,
+      "y": -0.243,
+      "z": -15.078
+     }
+    },
+    "gripT": 1.74,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_mag_full.SM_ar_m160_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.381,
+    "t1": 2.057,
+    "travel": 31.156
+   },
+   "montage": "MG_fp_kharod_reload_GrenLaunch",
    "rig": "SK_kharod000",
    "version": 1
   },
@@ -12225,6 +12823,335 @@
    "rig": "SK_kharod000",
    "version": 1
   },
+  "MG_fp_kharod_reload_paired_Bucklaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     4.902,
+     -6.449,
+     20.166
+    ],
+    "jnt_l_hand_index_02": [
+     5.989,
+     52.513,
+     -1.906
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     30.662,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.486,
+     13.151,
+     10.024
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     53.384,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     29.962,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     4.868,
+     22.767,
+     5.884
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     18.75,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.784,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     3.685,
+     19.838,
+     6.781
+    ],
+    "jnt_l_hand_ring_02": [
+     5.514,
+     44.972,
+     -4.622
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     29.689,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -48.911,
+     47.842,
+     -131.237
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.039,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     36.699,
+     0.0
+    ]
+   },
+   "frames": 90,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.261384,
+      "x": 0.943233,
+      "y": -0.17504,
+      "z": 0.108007
+     },
+     "t": {
+      "x": 8.019,
+      "y": -7.044,
+      "z": 4.189
+     }
+    },
+    "gripT": 1.777,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.616,
+    "t1": 1.965,
+    "travel": 14.978
+   },
+   "montage": "MG_fp_kharod_reload_paired_Bucklaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_paired_Grenlaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     4.214,
+     -4.594,
+     20.309
+    ],
+    "jnt_l_hand_index_02": [
+     5.989,
+     52.513,
+     -1.906
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     30.662,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.486,
+     13.15,
+     10.023
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     53.384,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     29.949,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     4.868,
+     22.767,
+     5.884
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     18.74,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.784,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     3.685,
+     19.838,
+     6.781
+    ],
+    "jnt_l_hand_ring_02": [
+     5.514,
+     44.972,
+     -4.622
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     29.689,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -48.911,
+     47.842,
+     -131.237
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.039,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     36.699,
+     0.0
+    ]
+   },
+   "frames": 89,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.265305,
+      "x": 0.942047,
+      "y": -0.174674,
+      "z": 0.10705
+     },
+     "t": {
+      "x": 8.056,
+      "y": -7.118,
+      "z": 4.287
+     }
+    },
+    "gripT": 1.81,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.679,
+    "t1": 1.975,
+    "travel": 10.285
+   },
+   "montage": "MG_fp_kharod_reload_paired_Grenlaunch",
+   "rack": {
+    "fingers": {
+     "jnt_l_hand_index_01": [
+      0.0,
+      14.996,
+      0.0
+     ],
+     "jnt_l_hand_index_02": [
+      0.0,
+      48.825,
+      0.0
+     ],
+     "jnt_l_hand_index_03": [
+      0.0,
+      50.047,
+      0.0
+     ],
+     "jnt_l_hand_middle_01": [
+      -3.995,
+      47.765,
+      -7.225
+     ],
+     "jnt_l_hand_middle_02": [
+      0.0,
+      72.697,
+      0.0
+     ],
+     "jnt_l_hand_middle_03": [
+      0.0,
+      16.014,
+      0.0
+     ],
+     "jnt_l_hand_pinky_01": [
+      13.12,
+      59.747,
+      -2.142
+     ],
+     "jnt_l_hand_pinky_02": [
+      0.0,
+      49.227,
+      0.0
+     ],
+     "jnt_l_hand_pinky_03": [
+      0.0,
+      17.625,
+      0.0
+     ],
+     "jnt_l_hand_ring_01": [
+      -4.112,
+      56.03,
+      -6.592
+     ],
+     "jnt_l_hand_ring_02": [
+      0.0,
+      63.067,
+      0.0
+     ],
+     "jnt_l_hand_ring_03": [
+      0.0,
+      15.587,
+      0.0
+     ],
+     "jnt_l_hand_thumb_01": [
+      -47.209,
+      2.629,
+      -84.66
+     ],
+     "jnt_l_hand_thumb_02": [
+      0.0,
+      9.729,
+      0.0
+     ],
+     "jnt_l_hand_thumb_03": [
+      0.0,
+      12.123,
+      0.0
+     ]
+    },
+    "grip": {
+     "q": {
+      "w": -0.368867,
+      "x": 0.098481,
+      "y": -0.553399,
+      "z": 0.740144
+     },
+     "t": {
+      "x": 16.995,
+      "y": -3.414,
+      "z": -15.347
+     }
+    },
+    "handDist": 23.151,
+    "joint": "jnt_coking_handle",
+    "kind": "release",
+    "pull": 10.909,
+    "t": 0.033
+   },
+   "rig": "SK_kharod000",
+   "version": 1
+  },
   "MG_fp_kharod_reload_paired_aux": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -12338,6 +13265,335 @@
     "travel": 77.956
    },
    "montage": "MG_fp_kharod_reload_paired_aux",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_paired_aux_Bucklaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     8.653,
+     -7.274,
+     6.466
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     70.185,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     43.677,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     5.145,
+     4.215,
+     7.311
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     70.394,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     35.443,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     -8.751,
+     26.798,
+     -2.183
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     14.177,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     23.672,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     -6.736,
+     21.663,
+     3.105
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     48.786,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     46.344,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -45.751,
+     31.192,
+     -101.52
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.134,
+     14.834,
+     -0.583
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     74.471,
+     0.0
+    ]
+   },
+   "frames": 76,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.069887,
+      "x": 0.199749,
+      "y": -0.313512,
+      "z": -0.925839
+     },
+     "t": {
+      "x": -6.305,
+      "y": -5.291,
+      "z": -12.304
+     }
+    },
+    "gripT": 1.191,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 0.965,
+    "t1": 1.448,
+    "travel": 32.828
+   },
+   "montage": "MG_fp_kharod_reload_paired_aux_Bucklaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_paired_aux_Grenlaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     8.674,
+     -7.866,
+     6.572
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     69.654,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     43.752,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     5.024,
+     3.472,
+     7.099
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     70.142,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     35.492,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     -9.013,
+     26.408,
+     -2.072
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     14.095,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     23.858,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     -6.895,
+     21.008,
+     3.088
+    ],
+    "jnt_l_hand_ring_02": [
+     0.067,
+     48.523,
+     -0.121
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     46.582,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -47.693,
+     31.012,
+     -102.0
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.132,
+     14.453,
+     -0.584
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     76.312,
+     0.0
+    ]
+   },
+   "frames": 75,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.06918,
+      "x": 0.199959,
+      "y": -0.316844,
+      "z": -0.924517
+     },
+     "t": {
+      "x": -7.658,
+      "y": -5.437,
+      "z": -8.321
+     }
+    },
+    "gripT": 1.013,
+    "hand": "left",
+    "how": "loose",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 0.884,
+    "t1": 1.323,
+    "travel": 38.148
+   },
+   "montage": "MG_fp_kharod_reload_paired_aux_Grenlaunch",
+   "rack": {
+    "fingers": {
+     "jnt_l_hand_index_01": [
+      0.0,
+      14.996,
+      0.0
+     ],
+     "jnt_l_hand_index_02": [
+      0.0,
+      48.836,
+      0.0
+     ],
+     "jnt_l_hand_index_03": [
+      0.0,
+      49.897,
+      0.0
+     ],
+     "jnt_l_hand_middle_01": [
+      -3.998,
+      47.789,
+      -7.216
+     ],
+     "jnt_l_hand_middle_02": [
+      0.0,
+      72.697,
+      0.0
+     ],
+     "jnt_l_hand_middle_03": [
+      0.0,
+      15.934,
+      0.0
+     ],
+     "jnt_l_hand_pinky_01": [
+      13.12,
+      59.747,
+      -2.142
+     ],
+     "jnt_l_hand_pinky_02": [
+      0.0,
+      49.227,
+      0.0
+     ],
+     "jnt_l_hand_pinky_03": [
+      0.0,
+      17.625,
+      0.0
+     ],
+     "jnt_l_hand_ring_01": [
+      -4.111,
+      56.033,
+      -6.617
+     ],
+     "jnt_l_hand_ring_02": [
+      0.0,
+      63.067,
+      0.0
+     ],
+     "jnt_l_hand_ring_03": [
+      0.0,
+      15.459,
+      0.0
+     ],
+     "jnt_l_hand_thumb_01": [
+      -47.209,
+      2.629,
+      -84.66
+     ],
+     "jnt_l_hand_thumb_02": [
+      0.0,
+      9.729,
+      0.0
+     ],
+     "jnt_l_hand_thumb_03": [
+      0.0,
+      12.1,
+      0.0
+     ]
+    },
+    "grip": {
+     "q": {
+      "w": -0.368981,
+      "x": 0.099106,
+      "y": -0.55282,
+      "z": 0.740733
+     },
+     "t": {
+      "x": 16.998,
+      "y": -3.433,
+      "z": -15.326
+     }
+    },
+    "handDist": 23.143,
+    "joint": "jnt_coking_handle",
+    "kind": "release",
+    "pull": 10.902,
+    "t": 0.042
+   },
    "rig": "SK_kharod000",
    "version": 1
   },
@@ -12457,6 +13713,238 @@
    "rig": "SK_kharod000",
    "version": 1
   },
+  "MG_fp_kharod_reload_paired_aux_tactical_Bucklaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     9.615,
+     -8.335,
+     8.486
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     56.772,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     64.469,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     5.145,
+     4.215,
+     7.311
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     70.396,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     35.446,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     -8.751,
+     26.81,
+     -2.184
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     14.177,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     23.66,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     -6.528,
+     21.408,
+     2.246
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     48.786,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     46.333,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -49.937,
+     31.918,
+     -101.802
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.141,
+     18.135,
+     -0.593
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     91.993,
+     0.0
+    ]
+   },
+   "frames": 64,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.086054,
+      "x": 0.231913,
+      "y": -0.350971,
+      "z": -0.903049
+     },
+     "t": {
+      "x": -5.211,
+      "y": -5.607,
+      "z": -11.727
+     }
+    },
+    "gripT": 1.209,
+    "hand": "left",
+    "how": "loose",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 0.989,
+    "t1": 1.365,
+    "travel": 45.003
+   },
+   "montage": "MG_fp_kharod_reload_paired_aux_tactical_Bucklaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_paired_aux_tactical_Grenlaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     9.615,
+     -8.335,
+     8.486
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     56.772,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     64.484,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     5.003,
+     3.764,
+     7.227
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     70.394,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     35.446,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     -8.751,
+     26.798,
+     -2.183
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     14.189,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     23.66,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     -6.528,
+     21.408,
+     2.246
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     48.786,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     46.344,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -50.055,
+     31.926,
+     -101.729
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.141,
+     18.135,
+     -0.593
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     93.121,
+     0.0
+    ]
+   },
+   "frames": 78,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.165038,
+      "x": 0.262466,
+      "y": -0.25188,
+      "z": -0.916665
+     },
+     "t": {
+      "x": -4.882,
+      "y": -6.613,
+      "z": -12.022
+     }
+    },
+    "gripT": 1.187,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.004,
+    "t1": 1.398,
+    "travel": 45.902
+   },
+   "montage": "MG_fp_kharod_reload_paired_aux_tactical_Grenlaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
   "MG_fp_kharod_reload_paired_tactical": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -12573,6 +14061,334 @@
    "rig": "SK_kharod000",
    "version": 1
   },
+  "MG_fp_kharod_reload_paired_tactical_Bucklaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     4.641,
+     -5.758,
+     20.224
+    ],
+    "jnt_l_hand_index_02": [
+     5.989,
+     52.513,
+     -1.906
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     30.662,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.486,
+     13.151,
+     10.024
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     53.384,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     29.949,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     4.868,
+     22.767,
+     5.884
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     18.74,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.784,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     3.685,
+     19.838,
+     6.781
+    ],
+    "jnt_l_hand_ring_02": [
+     5.514,
+     44.972,
+     -4.622
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     29.689,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -48.899,
+     47.843,
+     -131.231
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.039,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     36.699,
+     0.0
+    ]
+   },
+   "frames": 80,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.261361,
+      "x": 0.943024,
+      "y": -0.175394,
+      "z": 0.108193
+     },
+     "t": {
+      "x": 7.991,
+      "y": -7.083,
+      "z": 4.234
+     }
+    },
+    "gripT": 1.826,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.695,
+    "t1": 1.955,
+    "travel": 9.261
+   },
+   "montage": "MG_fp_kharod_reload_paired_tactical_Bucklaunch",
+   "rack": {
+    "fingers": {
+     "jnt_l_hand_index_01": [
+      -2.536,
+      25.774,
+      3.218
+     ],
+     "jnt_l_hand_index_02": [
+      -2.414,
+      75.225,
+      2.438
+     ],
+     "jnt_l_hand_index_03": [
+      0.0,
+      52.346,
+      0.0
+     ],
+     "jnt_l_hand_middle_01": [
+      3.271,
+      49.048,
+      -6.528
+     ],
+     "jnt_l_hand_middle_02": [
+      -9.465,
+      93.707,
+      6.172
+     ],
+     "jnt_l_hand_middle_03": [
+      0.0,
+      8.901,
+      0.0
+     ],
+     "jnt_l_hand_pinky_01": [
+      0.0,
+      44.654,
+      0.0
+     ],
+     "jnt_l_hand_pinky_02": [
+      0.0,
+      65.218,
+      0.0
+     ],
+     "jnt_l_hand_pinky_03": [
+      0.0,
+      36.989,
+      0.0
+     ],
+     "jnt_l_hand_ring_01": [
+      3.966,
+      38.411,
+      -1.665
+     ],
+     "jnt_l_hand_ring_02": [
+      0.0,
+      105.272,
+      0.0
+     ],
+     "jnt_l_hand_ring_03": [
+      0.0,
+      5.973,
+      0.0
+     ],
+     "jnt_l_hand_thumb_01": [
+      -43.837,
+      -23.643,
+      -38.837
+     ],
+     "jnt_l_hand_thumb_02": [
+      -0.736,
+      30.974,
+      -0.133
+     ],
+     "jnt_l_hand_thumb_03": [
+      2.063,
+      5.153,
+      0.299
+     ]
+    },
+    "grip": {
+     "q": {
+      "w": -0.179104,
+      "x": -0.050051,
+      "y": 0.005204,
+      "z": 0.982471
+     },
+     "t": {
+      "x": 11.11,
+      "y": -5.828,
+      "z": -16.064
+     }
+    },
+    "handDist": 20.382,
+    "joint": "jnt_coking_handle",
+    "pull": 9.302,
+    "t": 2.462
+   },
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_paired_tactical_Grenlaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     4.569,
+     -5.548,
+     20.233
+    ],
+    "jnt_l_hand_index_02": [
+     5.989,
+     52.513,
+     -1.906
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     30.662,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.486,
+     13.151,
+     10.024
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     53.384,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     29.949,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     4.868,
+     22.767,
+     5.884
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     18.75,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.796,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     3.685,
+     19.838,
+     6.781
+    ],
+    "jnt_l_hand_ring_02": [
+     5.514,
+     44.972,
+     -4.622
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     29.689,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -48.911,
+     47.842,
+     -131.237
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.039,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     36.699,
+     0.0
+    ]
+   },
+   "frames": 97,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.264798,
+      "x": 0.942171,
+      "y": -0.17516,
+      "z": 0.107088
+     },
+     "t": {
+      "x": 8.008,
+      "y": -7.078,
+      "z": 4.194
+     }
+    },
+    "gripT": 1.854,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/SM_ar_kharod000/SM_ar_kharod000_twin_mag_full.SM_ar_kharod000_twin_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.712,
+    "t1": 1.987,
+    "travel": 10.458
+   },
+   "montage": "MG_fp_kharod_reload_paired_tactical_Grenlaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
   "MG_fp_kharod_reload_tactical": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -12686,6 +14502,334 @@
     "travel": 6.366
    },
    "montage": "MG_fp_kharod_reload_tactical",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_tactical_Bucklaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -10.725,
+     32.193,
+     -1.918
+    ],
+    "jnt_l_hand_index_02": [
+     0.888,
+     71.874,
+     -0.347
+    ],
+    "jnt_l_hand_index_03": [
+     0.54,
+     -6.995,
+     -0.182
+    ],
+    "jnt_l_hand_middle_01": [
+     12.045,
+     61.457,
+     17.304
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     42.754,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     10.822,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     15.875,
+     53.765,
+     2.961
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.362,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.255,
+     6.421,
+     0.163
+    ],
+    "jnt_l_hand_ring_01": [
+     15.509,
+     60.727,
+     14.095
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.457,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     4.023,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -31.692,
+     32.985,
+     -85.843
+    ],
+    "jnt_l_hand_thumb_02": [
+     -0.004,
+     40.852,
+     0.011
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     30.461,
+     0.0
+    ]
+   },
+   "frames": 92,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.248645,
+      "x": 0.080648,
+      "y": 0.721835,
+      "z": -0.640752
+     },
+     "t": {
+      "x": -2.91,
+      "y": 0.432,
+      "z": -15.324
+     }
+    },
+    "gripT": 0.98,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_mag_full.SM_ar_m160_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 0.727,
+    "t1": 1.257,
+    "travel": 54.008
+   },
+   "montage": "MG_fp_kharod_reload_tactical_Bucklaunch",
+   "rig": "SK_kharod000",
+   "version": 1
+  },
+  "MG_fp_kharod_reload_tactical_Grenlaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -12.161,
+     32.225,
+     -1.93
+    ],
+    "jnt_l_hand_index_02": [
+     0.888,
+     71.89,
+     -0.347
+    ],
+    "jnt_l_hand_index_03": [
+     0.529,
+     -11.779,
+     -0.227
+    ],
+    "jnt_l_hand_middle_01": [
+     11.989,
+     61.471,
+     17.301
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     42.754,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     10.822,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     15.833,
+     54.007,
+     2.963
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.362,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.255,
+     6.421,
+     0.163
+    ],
+    "jnt_l_hand_ring_01": [
+     15.504,
+     60.958,
+     14.112
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.457,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     4.023,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -29.516,
+     33.157,
+     -85.901
+    ],
+    "jnt_l_hand_thumb_02": [
+     -0.004,
+     40.852,
+     0.011
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     24.772,
+     0.0
+    ]
+   },
+   "frames": 101,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.180194,
+      "x": 0.232543,
+      "y": 0.605726,
+      "z": -0.739328
+     },
+     "t": {
+      "x": -1.6,
+      "y": -0.263,
+      "z": -15.096
+     }
+    },
+    "gripT": 1.625,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_mag_full.SM_ar_m160_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.3,
+    "t1": 1.939,
+    "travel": 31.142
+   },
+   "montage": "MG_fp_kharod_reload_tactical_Grenlaunch",
+   "rack": {
+    "fingers": {
+     "jnt_l_hand_index_01": [
+      0.0,
+      14.996,
+      0.0
+     ],
+     "jnt_l_hand_index_02": [
+      0.0,
+      48.711,
+      0.0
+     ],
+     "jnt_l_hand_index_03": [
+      0.0,
+      50.162,
+      0.0
+     ],
+     "jnt_l_hand_middle_01": [
+      -3.999,
+      47.778,
+      -7.216
+     ],
+     "jnt_l_hand_middle_02": [
+      0.0,
+      72.697,
+      0.0
+     ],
+     "jnt_l_hand_middle_03": [
+      0.0,
+      15.992,
+      0.0
+     ],
+     "jnt_l_hand_pinky_01": [
+      13.12,
+      59.747,
+      -2.142
+     ],
+     "jnt_l_hand_pinky_02": [
+      0.0,
+      49.227,
+      0.0
+     ],
+     "jnt_l_hand_pinky_03": [
+      0.0,
+      17.625,
+      0.0
+     ],
+     "jnt_l_hand_ring_01": [
+      -4.112,
+      56.03,
+      -6.592
+     ],
+     "jnt_l_hand_ring_02": [
+      0.0,
+      63.067,
+      0.0
+     ],
+     "jnt_l_hand_ring_03": [
+      0.0,
+      15.552,
+      0.0
+     ],
+     "jnt_l_hand_thumb_01": [
+      -47.209,
+      2.629,
+      -84.66
+     ],
+     "jnt_l_hand_thumb_02": [
+      0.373,
+      10.695,
+      -0.172
+     ],
+     "jnt_l_hand_thumb_03": [
+      -0.616,
+      9.902,
+      0.073
+     ]
+    },
+    "grip": {
+     "q": {
+      "w": -0.36903,
+      "x": 0.09805,
+      "y": -0.55364,
+      "z": 0.740004
+     },
+     "t": {
+      "x": 17.432,
+      "y": -3.408,
+      "z": -15.359
+     }
+    },
+    "handDist": 23.482,
+    "joint": "jnt_coking_handle",
+    "pull": 8.038,
+    "t": 2.697
+   },
    "rig": "SK_kharod000",
    "version": 1
   },

@@ -143,7 +143,10 @@ end
 local function update_weapon_offset(weapon_mesh, pawn)
     if not weapon_mesh then return end
 
-    local virtualGunstock = Config.virtualGunstock and GameState:is_scope_active(pawn)
+    -- (2026-12-18) This was also gated on GameState:is_scope_active(pawn), which never was a scope flag: it read
+    -- true in 255 of 256 loads with any weapon (see gamestate.lua). So the option has always meant "on for every
+    -- weapon"; kept exactly so, without the one-load-in-256 flip.
+    local virtualGunstock = Config.virtualGunstock
     
     -- Check for weapon mod animations (silencer, sight)
     -- User requested to REMOVE the weapon detachment logic. 

@@ -592,15 +592,19 @@ function GameStateManager:CheckConversationState()
 end
 
 
+-- True while the weapon in the hands has a scope / sight fitted.
+-- Until 2026-12-18 this read byte 0xA8 of pawn.PlayerOpticScopeComponent as a "scope active" flag. That byte is not a
+-- flag: 0xA8 is a weak reference to the player pawn itself (object index + serial; PlayerInteractionComponent has
+-- the same 8 bytes at the same place, and they equal the pawn's own index - read live). So the answer was "the low
+-- byte of the pawn's object index is not zero": true in 255 of 256 loads whatever was in the hands, and false for
+-- one WHOLE load in 256 - then no PiP scope came up on any weapon until the next save load (reported 2026-12-17).
+-- Never read raw offsets of game objects for state; this uses the same scope lookup as the rest of the profile.
 function GameStateManager:is_scope_active(pawn)
     if not pawn then return false end
-    local optical_scope = pawn.PlayerOpticScopeComponent
-    if not optical_scope then return false end
-    local scope_active = optical_scope:read_byte(0xA8, 1)
-    if scope_active > 0 then
-        return true
-    end
-    return false
+    local weapon = self:GetEquippedWeapon()
+    if weapon and self:get_scope_mesh(weapon) then return true end
+    local hands = self:GetWeaponInHandsMesh()
+    return hands ~= nil and self:get_scope_mesh(hands) ~= nil
 end
 
 -- Per-frame memo for get_scope_mesh (2026-12-06). The same weapon tree was walked 3-4 times per tick (Entry

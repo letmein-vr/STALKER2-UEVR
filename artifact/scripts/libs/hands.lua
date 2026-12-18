@@ -1609,7 +1609,8 @@ local BONE_SPACE_COMPONENT = 1
 local fingerBoneCache = {} -- [component address] = {FName, ...} (existing bones only)
 
 local function getFingerBones(component, hand)
-	local address = component:get_address()
+	-- keyed by hand too: the IK rig is ONE mesh for both hands
+	local address = tostring(component:get_address()) .. ":" .. tostring(hand)
 	local cached = fingerBoneCache[address]
 	if cached ~= nil then return cached end
 	local side = hand == Handed.Left and "l" or "r"
@@ -1637,8 +1638,43 @@ local function readFingerQuats(component, bones)
 	return quats
 end
 
+-- Hamilton product, the engine's FQuat order: (a * b) turns by b first, then a. A bone's component-space rotation is
+-- parent * local.
+local function quatMul(a, b)
+	return {
+		x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+		y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+		z = a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+		w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+	}
+end
+
+-- Parent-relative finger rotations (the local-space blend, see M.blendFingerPose): each joint's rotation in its
+-- parent bone's frame, so the pose rides along when something else moves the hand bone (the IK solver).
+local function readFingerLocalQuats(component, bones, parents)
+	local quats = {}
+	for i, fname in ipairs(bones) do
+		local t = component:GetBoneTransformByName(fname, BONE_SPACE_COMPONENT)
+		local pt = component:GetBoneTransformByName(parents[i], BONE_SPACE_COMPONENT)
+		local r, pr = t and t.Rotation, pt and pt.Rotation
+		if r == nil or pr == nil then return nil end
+		quats[i] = quatMul({x = -pr.X, y = -pr.Y, z = -pr.Z, w = pr.W}, {x = r.X, y = r.Y, z = r.Z, w = r.W})
+	end
+	return quats
+end
+
 local function applyFingerBlend(blend, alpha)
 	local component = blend.component
+	if blend.parents ~= nil then
+		-- local space: parents are written before their children, so each read of a parent is already this frame's
+		for i, fname in ipairs(blend.bones) do
+			local q = alpha >= 1 and blend.to[i] or quatSlerp(blend.from[i], blend.to[i], alpha)
+			local pr = component:GetBoneTransformByName(blend.parents[i], BONE_SPACE_COMPONENT).Rotation
+			local p, y, r = quatToRotator(quatMul({x = pr.X, y = pr.Y, z = pr.Z, w = pr.W}, q))
+			component:SetBoneRotationByName(fname, uevrUtils.rotator(p, y, r), BONE_SPACE_COMPONENT)
+		end
+		return
+	end
 	for i, fname in ipairs(blend.bones) do
 		local q = alpha >= 1 and blend.to[i] or quatSlerp(blend.from[i], blend.to[i], alpha)
 		local p, y, r = quatToRotator(q)
@@ -1658,24 +1694,44 @@ end
 -- Runs applyFn (which applies a pose to `hand` instantly), then eases the fingers
 -- into that result over `duration` seconds. `pose` is the bone table when applyFn
 -- is a setHandPose call, so per-frame re-applies of the same table don't cut it short.
-function M.blendFingerPose(hand, duration, applyFn, pose)
+-- localSpace = true (2026-12-18, the uncurl after a detector is put away): the blend runs on parent-relative
+-- rotations instead, which also works on the IK rig.
+-- fromSnapshot (localSpace only): a M.captureFingerPose result to start from instead of the fingers as they are now -
+-- for a pose something else has already taken off the hand this tick (the game-grip finger copy restores its
+-- snapshot the moment the two-handed hold ends, before the release path runs).
+function M.blendFingerPose(hand, duration, applyFn, pose, localSpace, fromSnapshot)
 	local component = M.getHandComponent(hand, getComponentName(nil))
-	-- IK: no curl. The blend replays component-space finger rotations captured at its start, and the IK
-	-- solver moves the rig's hand bone every tick, so the fingers would trail the hand until it lands.
-	if duration == nil or duration <= 0 or ikDelegate ~= nil or uevrUtils.getValid(component) == nil then
+	-- IK: no curl in component space. That blend replays component-space finger rotations captured at its start, and
+	-- the IK solver moves the rig's hand bone every tick, so the fingers would trail the hand until it lands.
+	if duration == nil or duration <= 0 or (ikDelegate ~= nil and localSpace ~= true) or uevrUtils.getValid(component) == nil then
 		fingerBlends[hand] = nil
 		applyFn()
 		return
 	end
 
+	local applied = false
 	local ok, err = pcall(function()
 		local bones = getFingerBones(component, hand)
+		local parents = nil
+		if localSpace == true then
+			parents = {}
+			for i, fname in ipairs(bones) do parents[i] = component:GetParentBone(fname) end
+		end
+		local function read()
+			if parents ~= nil then return readFingerLocalQuats(component, bones, parents) end
+			return readFingerQuats(component, bones)
+		end
 		-- Mid-curl this reads the in-between pose, so a re-target continues smoothly
-		local from = #bones > 0 and readFingerQuats(component, bones) or nil
+		local from = #bones > 0 and read() or nil
+		if from ~= nil and parents ~= nil and fromSnapshot ~= nil and fromSnapshot.address == component:get_address()
+				and #fromSnapshot.quats == #bones then
+			from = fromSnapshot.quats
+		end
 		fingerBlends[hand] = nil
+		applied = true
 		applyFn()
 		if from == nil then return end
-		local to = readFingerQuats(component, bones)
+		local to = read()
 		if to == nil then return end
 
 		local moved = false
@@ -1686,14 +1742,31 @@ function M.blendFingerPose(hand, duration, applyFn, pose)
 		if not moved then return end
 
 		cancelInputFingerLerps(hand)
-		local blend = {component = component, bones = bones, from = from, to = to, pose = pose, elapsed = 0, duration = duration}
+		local blend = {component = component, bones = bones, parents = parents, from = from, to = to, pose = pose, elapsed = 0, duration = duration}
 		fingerBlends[hand] = blend
 		applyFingerBlend(blend, 0) -- back to the start pose this frame
 	end)
 	if not ok then
 		M.print("Finger blend failed, pose applied instantly: " .. tostring(err), LogLevel.Warning)
 		fingerBlends[hand] = nil
+		if not applied then applyFn() end -- failed before the pose was applied: it must still happen
 	end
+end
+
+-- The fingers as they are now (parent-relative), for M.blendFingerPose's fromSnapshot. nil when there is nothing to read.
+function M.captureFingerPose(hand)
+	local component = M.getHandComponent(hand, getComponentName(nil))
+	if uevrUtils.getValid(component) == nil then return nil end
+	local snap = nil
+	pcall(function()
+		local bones = getFingerBones(component, hand)
+		if #bones == 0 then return end
+		local parents = {}
+		for i, fname in ipairs(bones) do parents[i] = component:GetParentBone(fname) end
+		local quats = readFingerLocalQuats(component, bones, parents)
+		if quats ~= nil then snap = {address = component:get_address(), quats = quats} end
+	end)
+	return snap
 end
 
 function M.setHandPoseBlended(hand, pose, duration, componentName)

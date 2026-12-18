@@ -2516,13 +2516,13 @@
             },
             "detector": {
                 "enabled": true,
-                "icon": "T_dev_detector_echo",
+                "icon": "T_dev_detector_veles",
                 "location": [
                     0.0,
                     -2.8959999084472656,
                     -3.0339999198913574
                 ],
-                "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/items/detector_echo/SK_detector_echo.SK_detector_echo",
+                "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/items/detector_veles/SK_detector_veles.SK_detector_veles",
                 "rotation": [
                     0.0,
                     -1.656000018119812,
@@ -2559,7 +2559,7 @@
             },
             "sidearm": {
                 "enabled": true,
-                "icon": "T_inv_w_udp_body",
+                "icon": "T_inv_w_deadeye_body",
                 "location": [
                     0.1379999965429306,
                     -7.035999774932861,
@@ -2695,7 +2695,7 @@
     "colimDotNoParallax": true,
     "conversationFOVThreshold": 71.0,
     "cutscene2DModeEnabled": false,
-    "cylinderDepth": 0.001,
+    "cylinderDepth": 0.045,
     "cylinderOffsetY": 0.0,
     "cylinderOffsetZ": 0.0,
     "cylinderTubeDepth": 0.001,
@@ -2777,9 +2777,9 @@
         ]
     },
     "detectorOffset": {
-        "X": -8.0,
-        "Y": 7.300000190734863,
-        "Z": -12.300000190734863
+        "X": -5.0,
+        "Y": 3.4000000953674316,
+        "Z": -3.799999952316284
     },
     "detectorProfiles": {
         "sk_bpa_pla_01": {
@@ -2832,9 +2832,9 @@
         },
         "sk_detector_veles": {
             "offset": {
-                "X": -4.800000190734863,
-                "Y": 2.5999999046325684,
-                "Z": -3.0999999046325684
+                "X": -5.0,
+                "Y": 3.4000000953674316,
+                "Z": -3.799999952316284
             },
             "rotation": {
                 "Pitch": -30.5,
@@ -2844,9 +2844,9 @@
         }
     },
     "detectorRotation": {
-        "Pitch": 0.0,
-        "Roll": 96.0,
-        "Yaw": 187.5
+        "Pitch": -30.5,
+        "Roll": 90.5,
+        "Yaw": 40.0
     },
     "disableDetectorPose": false,
     "disableReloadAttachment": false,
@@ -4982,14 +4982,14 @@
         ]
     },
     "ptmMagProxyLocation": [
-        -5.900000095367432,
-        -3.0,
-        -1.0
+        -8.199999809265137,
+        -2.0,
+        4.300000190734863
     ],
     "ptmMagProxyRotation": [
-        -14.600000381469727,
-        175.3000030517578,
-        -11.199999809265137
+        -27.700000762939453,
+        175.0,
+        0.30000001192092896
     ],
     "ptmSeatPreviewHold": 0.531000018119812,
     "ptmUseLearnedPoses": true,
@@ -5486,9 +5486,9 @@
     "reflexEnabled": false,
     "refractionEnabled": true,
     "reloadHandLocation": [
-        -8.800000190734863,
-        3.700000047683716,
-        1.899999976158142
+        -7.199999809265137,
+        3.200000047683716,
+        5.5
     ],
     "reloadHandPose": {
         "jnt_l_hand_index_01": [
@@ -5568,9 +5568,9 @@
         ]
     },
     "reloadHandRotation": [
-        -158.60000610351563,
-        -42.099998474121094,
-        181.1999969482422
+        -167.1999969482422,
+        -71.19999694824219,
+        186.0
     ],
     "reloadSocketName": "jnt_l_hand",
     "scopeActivationDistance": 32.60900115966797,
@@ -5581,7 +5581,7 @@
     "scopeDiameter": 0.024,
     "scopeExpandingFOV": false,
     "scopeExposureBias": 0.0,
-    "scopeMagnifier": 0.7,
+    "scopeMagnifier": 0.85,
     "scopeProfiles": {
         "SM_Wpn_ColimScope_Ru_02_01": {
             "pipDotBrightness": 250.0,
@@ -5664,10 +5664,10 @@
             "pipDotOffsetX": -8.100000381469727,
             "pipDotOffsetY": 0.009999999776482582,
             "pipDotOffsetZ": 4.099999904632568,
-            "scopeBrightness": 0.35935638138549997,
+            "scopeBrightness": 0.35438480229978975,
             "scopeExposureBias": 0.0,
             "scopeMagnifier": 1.8,
-            "scopeOffset": 0.0010000000474974513,
+            "scopeOffset": 0.10100000351667404,
             "scopeOffsetY": 0.0,
             "scopeOffsetZ": 0.0,
             "scopeScale": 0.027000000700354576,
@@ -6020,32 +6020,26 @@
     "volumetricFog": false,
     "vrShadowsEnabled": false,
     "vrWheel": {
-        "circleA": 65,
-        "circleB": 0.0,
-        "circleG": 255,
-        "circleR": 255.0,
-        "debugLog": false,
-        "enabled": false,
+        "debugLog": true,
+        "enabled": true,
         "hand": "left",
-        "iconScale": {
-            "ammo": 1.600000023841858,
+        "iconSize": {
             "binoculars": 1.0,
-            "bolt": 0.6700000166893005,
+            "bolt": 1.0,
             "detector": 1.0,
-            "fire": 0.5649999976158142,
             "flashlight": 1.0,
-            "grenade": 0.6650000214576721,
+            "grenade": 1.0,
             "guitar": 1.0,
-            "knife": 1.0169999599456787,
+            "knife": 1.0,
             "launcher": 1.0,
             "nvg": 1.0,
-            "primary": 1.600000023841858,
+            "primary": 1.0,
             "quick1": 1.0,
             "quick2": 1.0,
             "quick3": 1.0,
             "quick4": 1.0,
-            "secondary": 1.600000023841858,
-            "sidearm": 1.4259999990463257,
+            "secondary": 1.0,
+            "sidearm": 1.0,
             "unarmed": 1.0
         },
         "moveCm": 0.7080000042915344,
@@ -6059,14 +6053,14 @@
     "waterReflections": false,
     "waterRefraction": false,
     "weaponHandLocation": [
-        8.699999809265137,
-        0.8999999761581421,
-        -3.9000000953674316
+        7.099999904632568,
+        0.6000000238418579,
+        -4.199999809265137
     ],
     "weaponHandRotation": [
-        -2.799999952316284,
-        7.199999809265137,
-        -171.5
+        -4.599999904632568,
+        -27.0,
+        -185.10000610351563
     ],
     "weaponModCleanupDelay": 1.1959999799728394,
     "weaponModMeshOffset": {

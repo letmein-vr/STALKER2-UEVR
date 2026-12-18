@@ -277,6 +277,28 @@ function staticGripLock.sync(weaponName)
     staticGripLock.hand, staticGripLock.ik = want, isIK
 end
 
+-- The same for the hand that holds a detector (2026-12-18): the detector pose is re-applied by the pose logic, but
+-- a left grip / trigger press started the free-hand curl in between - the hand flickered to the grip / trigger pose.
+-- Locked exactly while that pose owns the hand (detector out, "disable detector pose" off). The manual reload locks
+-- and unlocks the same hand on its own edges (ptm_manual_reload syncReloadInputLock): a lock it released while the
+-- detector is still out is set again here, and this one is not released underneath a running reload.
+-- Also held while the fingers uncurl after the detector or a two-handed grip is let go (.uncurl, set where that blend
+-- starts): the grip release that ends a two-handed hold would start the 0.1 s free-hand lerp against the blend.
+local detectorGripLock = { hand = nil, ik = nil, uncurl = false }
+function detectorGripLock.sync()
+    local support = 1 - Config.dominantHand
+    if detectorGripLock.uncurl and not hands.isFingerBlending(support) then detectorGripLock.uncurl = false end
+    local want = ((gameState.isDetectorEquipped and not Config.disableDetectorPose) or detectorGripLock.uncurl) and support or nil
+    local isIK = hands.isIKMode()
+    if want == detectorGripLock.hand and isIK == detectorGripLock.ik and (want == nil or hands.isInputLocked(want)) then return end
+    if detectorGripLock.hand ~= nil and detectorGripLock.hand ~= want then
+        if ptmReload.isActive() then return end -- the reload has the hand: released here once it is done
+        hands.setInputLocked(detectorGripLock.hand, false)
+    end
+    if want ~= nil then hands.setInputLocked(want, true) end
+    detectorGripLock.hand, detectorGripLock.ik = want, isIK
+end
+
 local lastConversationState = false
 local lastRightHandOverride = false
 local cachedRHPose = getSpecificRightHandPose(nil)
@@ -760,8 +782,16 @@ uevrUtils.registerMontageChangeCallback(function(montage, montageName)
         isMagazineMontageActive = false
     end
 
-    -- Check for weapon modification montages (silencer, sight, scope, suppressor, grenade launcher)
-    if montageName and (string.lower(montageName):find("silencer") or string.lower(montageName):find("sight") or string.lower(montageName):find("scope") or string.lower(montageName):find("suppress") or string.lower(montageName):find("grenlaunch") or string.lower(montageName):find("gren_launch") or string.lower(montageName):find("bucklaunch")) then
+    -- Check for weapon modification montages (silencer, sight, scope, suppressor, grenade launcher): the animation
+    -- that FITS or REMOVES one. The part name alone is not enough - the same words are in what a weapon plays with
+    -- the part already on it: firing the launcher (MG_fp_kharod_bucklaunch_shoot, ..._grenlaunch_shoot), switching to
+    -- it (..._bucklaunch_in / _out), aimed shots through a scope (..._shoot_aim_scope_x4), equip_GrenLaunch,
+    -- break_bullet_Bucklaunch. Those took the support hand to the weapon on every shot (2026-12-18, Holemaker).
+    -- Every fitting montage in the game data has "attach" in its name (silencer_attach, sight_x4_attach,
+    -- Attach-EnX3Scope01_01, grenlaunch_attach, bucklaunch_attach); "detach" kept for the same family.
+    local modNameLower = montageName and string.lower(montageName) or nil
+    if modNameLower and (modNameLower:find("attach", 1, true) or modNameLower:find("detach", 1, true))
+       and (modNameLower:find("silencer") or modNameLower:find("sight") or modNameLower:find("scope") or modNameLower:find("suppress") or modNameLower:find("grenlaunch") or modNameLower:find("gren_launch") or modNameLower:find("bucklaunch")) then
         isWeaponModMontageActive = true
         gameState.isWeaponModMontageActive = true
         activeWeaponModMontage = montage -- Capture montage object
@@ -863,9 +893,81 @@ local function loadProxyOffsets()
     pcall(function() ptmReload.setProxyOffset(Config.ptmMagProxyLocation, Config.ptmMagProxyRotation) end)
 end
 
+-- The insert box (stalker2/mag_reload.lua MagBox) for the weapon in the hands, or for its under-barrel launcher
+-- while that is prepped (2026-12-18): then the box sits on the LAUNCHER mesh, with its own saved size / offset
+-- (weaponProfiles[name].launcherMagBox) so the rifle's magazine box is never overwritten.
+local function launcherVariantActive()
+    return ptmReload.getActiveMagMesh ~= nil and ptmReload.getActiveMagMesh() ~= nil
+end
+
+local lastBoxWasLauncher = false
+local function applyReloadCollisionBox(pawnForMag, weaponMesh)
+    local profile = currentWeaponName and Config.weaponProfiles[currentWeaponName] or nil
+    local launcherMesh = ptmReload.getActiveMagMesh and ptmReload.getActiveMagMesh() or nil
+    local profileSocket = ptmReload.getActiveMagSocket and ptmReload.getActiveMagSocket() or nil
+    local weapBoxCfg = profile and profile.magBox or nil
+    if not weapBoxCfg then
+        weapBoxCfg = {
+            handX = Config.magHandBoxX or 0.17,
+            handY = Config.magHandBoxY or 0.11,
+            handZ = Config.magHandBoxZ or 0.15,
+            handOffX = Config.magHandOffX or -4.2,
+            handOffY = Config.magHandOffY or 0.3,
+            handOffZ = Config.magHandOffZ or -2.7,
+            handRotX = Config.magHandRotX or 0.0,
+            handRotY = Config.magHandRotY or 0.0,
+            handRotZ = Config.magHandRotZ or 7.0,
+            magX = Config.magScaleX or 0.3,
+            magY = Config.magScaleY or 0.2,
+            magZ = Config.magScaleZ or 0.5,
+            magOffX = Config.magLocalX or 0,
+            magOffY = Config.magLocalY or 0,
+            magOffZ = Config.magLocalZ or 0,
+        }
+    end
+    if launcherMesh ~= nil then
+        -- the hand box stays the weapon's; the insert box is a ~19 cm cube on the launcher tube until tuned
+        local saved = profile and profile.launcherMagBox or {}
+        -- saved for another socket (the first version sat on the round's own bone): not valid for this one
+        if saved.magSocket ~= profileSocket then saved = {} end
+        local def = ptmReload.getLauncherBoxOffset and ptmReload.getLauncherBoxOffset() or {}
+        local box = {}
+        for k, v in pairs(weapBoxCfg) do box[k] = v end
+        box.magSocket = profileSocket
+        box.magX, box.magY, box.magZ = saved.magX or 0.3, saved.magY or 0.3, saved.magZ or 0.3
+        box.magOffX, box.magOffY, box.magOffZ = saved.magOffX or def[1] or 0, saved.magOffY or def[2] or 0, saved.magOffZ or def[3] or 0
+        magReload.update_weapon_collision(pawnForMag, launcherMesh, box, profileSocket)
+        lastBoxWasLauncher = true
+    else
+        -- Straight after the launcher's box: a weapon without a saved socket must not inherit the launcher's
+        -- ("jnt_offset" exists on rifles too) - the box module keeps the last socket it was given, so it gets its
+        -- own default back and its socket chain picks as before.
+        if lastBoxWasLauncher and weapBoxCfg.magSocket == nil then
+            local own = {}
+            for k, v in pairs(weapBoxCfg) do own[k] = v end
+            own.magSocket = "jnt_magazine"
+            weapBoxCfg = own
+        end
+        lastBoxWasLauncher = false
+        -- 4th arg: insert-target socket declared by the weapon profile (RPG-7 -> "Muzzle");
+        -- nil for every weapon covered by mag_reload.lua's own socket chain.
+        magReload.update_weapon_collision(pawnForMag, weaponMesh, weapBoxCfg, profileSocket)
+    end
+    -- Refresh the overlap cache immediately after re-attaching MagBox.
+    -- updateOverlapState() ran earlier this tick before weapon detection,
+    -- so its cached result reflects the old weapon position. Re-querying
+    -- here ensures handOverlapsMag is accurate for the rest of this frame,
+    -- preventing a stale 'true' from letting an unsuppressed grip through.
+    magReload.updateOverlapState()
+end
+
 local function syncProxyVariant()
     if currentWeaponName and ptmReload.getProxyVariant() ~= loadedProxyVariant then
         loadProxyOffsets()
+        -- launcher switched in / out: the insert box moves between the rifle and the launcher
+        local pawnForMag = uevr.api:get_local_pawn(0)
+        local weaponMesh = gameState:GetEquippedWeapon()
+        if pawnForMag and weaponMesh then pcall(applyReloadCollisionBox, pawnForMag, weaponMesh) end
     end
 end
 
@@ -903,6 +1005,14 @@ local function saveWeaponProfile(deferred)
 
         -- Save mag box config from mag_reload module
         local boxCfg = magReload.get_config()
+        if launcherVariantActive() then
+            -- launcher prepped: the live box is the launcher's - its own slot, the rifle's magazine box stays
+            profile.launcherMagBox = {
+                magSocket = boxCfg.magSocket,
+                magX  = boxCfg.magX,  magY  = boxCfg.magY,  magZ  = boxCfg.magZ,
+                magOffX = boxCfg.magOffX, magOffY = boxCfg.magOffY, magOffZ = boxCfg.magOffZ,
+            }
+        else
         profile.magBox = {
             magSocket = boxCfg.magSocket,
             handX = boxCfg.handX, handY = boxCfg.handY, handZ = boxCfg.handZ,
@@ -911,6 +1021,7 @@ local function saveWeaponProfile(deferred)
             magX  = boxCfg.magX,  magY  = boxCfg.magY,  magZ  = boxCfg.magZ,
             magOffX = boxCfg.magOffX, magOffY = boxCfg.magOffY, magOffZ = boxCfg.magOffZ,
         }
+        end
 
         -- Save Scope Settings (Per Scope if available, otherwise just global config update - handled by Config:Save())
         if currentScopeName then
@@ -1110,6 +1221,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 -- Physical grenade / bolt throws: hand velocity sampling, release handling, projectile hand-over.
                 pcall(physicalThrow.on_pre_engine_tick, delta, currentWeaponName)
                 pcall(staticGripLock.sync, currentWeaponName) -- after the throw module: it frees the hand
+                pcall(detectorGripLock.sync)
                 -- Equipped items on the body: learn what is in the hands, show the rest at their zones.
                 pcall(bodyItems.update)
                 -- VR selection wheel: keep the vanilla wheel invisible, read its slots when it opens.
@@ -1573,40 +1685,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                         -- the variant is known once the reload module has initialised for this weapon
                         loadProxyOffsets()
                         zoneDebug.init(pawnForMag)
-                        -- Load per-weapon mag box config, fallback to global defaults
-                        local weapBoxCfg = nil
-                        if currentWeaponName and Config.weaponProfiles[currentWeaponName] then
-                            weapBoxCfg = Config.weaponProfiles[currentWeaponName].magBox
-                        end
-                        if not weapBoxCfg then
-                            weapBoxCfg = {
-                                handX = Config.magHandBoxX or 0.17,
-                                handY = Config.magHandBoxY or 0.11,
-                                handZ = Config.magHandBoxZ or 0.15,
-                                handOffX = Config.magHandOffX or -4.2,
-                                handOffY = Config.magHandOffY or 0.3,
-                                handOffZ = Config.magHandOffZ or -2.7,
-                                handRotX = Config.magHandRotX or 0.0,
-                                handRotY = Config.magHandRotY or 0.0,
-                                handRotZ = Config.magHandRotZ or 7.0,
-                                magX = Config.magScaleX or 0.3,
-                                magY = Config.magScaleY or 0.2,
-                                magZ = Config.magScaleZ or 0.5,
-                                magOffX = Config.magLocalX or 0,
-                                magOffY = Config.magLocalY or 0,
-                                magOffZ = Config.magLocalZ or 0,
-                            }
-                        end
-                        -- 4th arg: insert-target socket declared by the weapon profile (RPG-7 -> "Muzzle");
-                        -- nil for every weapon covered by mag_reload.lua's own socket chain.
-                        magReload.update_weapon_collision(pawnForMag, currentWeaponMesh, weapBoxCfg,
-                            ptmReload.getActiveMagSocket and ptmReload.getActiveMagSocket() or nil)
-                        -- Refresh the overlap cache immediately after re-attaching MagBox.
-                        -- updateOverlapState() ran earlier this tick before weapon detection,
-                        -- so its cached result reflects the old weapon position. Re-querying
-                        -- here ensures handOverlapsMag is accurate for the rest of this frame,
-                        -- preventing a stale 'true' from letting an unsuppressed grip through.
-                        magReload.updateOverlapState()
+                        -- Per-weapon insert box (or the prepped under-barrel launcher's), then the overlap cache refreshed
+                        -- for the rest of this frame (applyReloadCollisionBox).
+                        applyReloadCollisionBox(pawnForMag, currentWeaponMesh)
 
                         -- Two-hand foregrip box (per-weapon)
                         -- local thCfg = nil
@@ -1754,8 +1835,15 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 end
                 -- the finger copy runs only while the hand really sits on the game grip; turning it off restores
                 -- the fingers right away, before the release path below re-poses the hand
-                gameLeftGrip.setActive(currentGameGripState ~= false and gameGripAttached and not currentMontageState
-                    and not ptmReload.isActive())
+                local gameGripCopyWanted = currentGameGripState ~= false and gameGripAttached and not currentMontageState
+                    and not ptmReload.isActive()
+                -- the two-handed hold ends on the game grip: remember the fingers as the copy left them, for the uncurl
+                -- in the release path below (after the restore they are already back in the pre-grab pose)
+                if not gameGripCopyWanted and gameLeftGrip.isActive() and lastTwoHandingState and not currentTwoHandingState then
+                    detectorGripLock.from = hands.captureFingerPose(1 - Config.dominantHand)
+                    detectorGripLock.fromAt = os.clock()
+                end
+                gameLeftGrip.setActive(gameGripCopyWanted)
 
                 -- Montage Attachment (Highest Priority, affects BOTH hands)
                 if currentMontageState ~= lastMontageState then
@@ -2095,6 +2183,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                             -- Glides back to the controller over supportHandBlendTime (0 = instant snap).
                             -- Snaps when the weapon is gone (holstered / stripped by a Burer): the glide
                             -- starts from the old weapon's socket, which a stripped weapon carries away.
+                            local function releaseSupportHand()
                             hands.attachHandToControllerBlended(supportHand, weaponMesh and Config.supportHandBlendTime or 0)
                             hands.setInitialTransform(supportHand)
                             -- Clear the stale animation lock so the xinput handler drives free-hand
@@ -2106,6 +2195,25 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                             -- in an open pose regardless of controller input.
                             hands.setHoldingAttachment(supportHand, false)
                             hands.updateAnimationState(supportHand)  -- triggers open_left, enables finger lerps
+                            end
+                            -- Detector put away / two-handed grip let go (2026-12-18): the fingers ease out of the
+                            -- pose over fingerCurlTime instead of snapping open - the two-hand curl
+                            -- (hands.blendFingerPose) run the other way, on parent-relative rotations so it also works
+                            -- on the IK rig. Not into a manual reload: that one poses the hand itself.
+                            if not ptmReload.isActive() and ((lastDetectorState and not currentDetectorState)
+                                    or (lastTwoHandingState and not currentTwoHandingState)) then
+                                local from = detectorGripLock.from
+                                if from ~= nil and os.clock() - (detectorGripLock.fromAt or 0) > 0.1 then from = nil end -- not this release
+                                detectorGripLock.from = nil
+                                hands.blendFingerPose(supportHand, Config.fingerCurlTime, releaseSupportHand, nil, true, from)
+                                if hands.isFingerBlending(supportHand) then
+                                    -- finger input stays locked until the blend is over (detectorGripLock.sync)
+                                    detectorGripLock.uncurl = true
+                                    pcall(detectorGripLock.sync)
+                                end
+                            else
+                                releaseSupportHand()
+                            end
                         end
                         
                         lastSupportHandState = currentSupportHandState
@@ -2260,6 +2368,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
 end)
 
 uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
+    -- VR selection wheel: A / B while it is open (fire mode / ammo type). Must stay FIRST: nothing else may see them.
+    pcall(vrWheel.takeButtons, state)
+
     -- X <-> B swap (applied unconditionally before any guards)
     if state ~= nil and Config.swapXandB then
         local buttons = state.Gamepad.wButtons
@@ -2797,7 +2908,7 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
     end
 
     -- VR selection wheel on/off (same setting as Debug Dev Config > "VR Selection Wheel" > Enabled) and, while it is
-    -- on, the player options (2026-12-10): hand, size, hand movement, circle colour. Same Config.vrWheel keys as the
+    -- on, the player options (2026-12-10): hand, size, hand movement. Same Config.vrWheel keys as the
     -- dev tree (which keeps the placement offsets and icon sizes).
     do
         local vw = Config.vrWheel or {}
@@ -2812,17 +2923,10 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
                 local c, v = imgui.slider_float(label .. "##vrWheelMain", tonumber(vw[key]) or default, lo, hi)
                 if c then vw[key] = v; changed = true end
             end
-            local function i(label, key, default)
-                local c, v = imgui.slider_int(label .. "##vrWheelMain", math.floor((tonumber(vw[key]) or default) + 0.5), 0, 255)
-                if c then vw[key] = v; changed = true end
-            end
-            f("Wheel size (cm)", "panelWidthCm", 35.3, 10.0, 80.0)
+            f("Wheel size (cm)", "panelWidthCm", 35.1, 10.0, 75.0)
             f("Hand movement to select (cm)", "moveCm", 0.71, 0.3, 10.0)
-            f("Hand movement for the outer ring (cm)", "outerCm", 2.68, 1.0, 25.0)
-            i("Circle red", "circleR", 255)
-            i("Circle green", "circleG", 255)
-            i("Circle blue", "circleB", 0)
-            i("Circle opacity", "circleA", 110)
+            f("Hand movement for the outer items (cm)", "outerCm", 2.68, 1.0, 25.0)
+            imgui.text("While the wheel is open: A = fire mode, B = ammo type.")
             imgui.unindent(20)
         end
     end
@@ -3419,29 +3523,23 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             if not vrWheel.hasData() then imgui.text("Open the wheel once in game first - the preview shows its last contents.") end
             local ohChanged, ohIdx = imgui.combo("Open at##vrWheel", vrWheel.wheelHand() + 1, { "Left hand", "Right hand" })
             if ohChanged then vw.hand = ohIdx == 2 and "right" or "left"; changed = true end
-            vwSlider("Size: width (cm)", "panelWidthCm", 35.3, 10.0, 80.0)
-            vwSlider("Forward from the controller (cm)", "panelForwardCm", 6.0, -30.0, 40.0)
+            vwSlider("Size: height of the whole wheel (cm)", "panelWidthCm", 35.1, 10.0, 75.0)
+            vwSlider("Forward from the controller (cm)", "panelForwardCm", 3.4, -30.0, 40.0)
             vwSlider("Right of the controller (cm)", "panelRightCm", 0.0, -40.0, 40.0)
-            vwSlider("Up from the controller (cm)", "panelUpCm", 4.0, -30.0, 40.0)
+            vwSlider("Up from the controller (cm)", "panelUpCm", -5.4, -30.0, 40.0)
             vwSlider("Hand movement to select (cm)", "moveCm", 0.71, 0.3, 10.0)
-            vwSlider("Hand movement for the outer ring (cm)", "outerCm", 2.68, 1.0, 25.0)
-            imgui.text("Circle colour (0-255; shows live in the preview / open wheel)")
-            vwSlider("Circle red", "circleR", 255, 0, 255)
-            vwSlider("Circle green", "circleG", 255, 0, 255)
-            vwSlider("Circle blue", "circleB", 0, 0, 255)
-            vwSlider("Circle opacity", "circleA", 110, 0, 255)
+            vwSlider("Hand movement for the outer plates (cm)", "outerCm", 2.68, 1.0, 25.0)
             if imgui.tree_node("Icon sizes (x, live)##vrWheel") then
-                if type(vw.iconScale) ~= "table" then vw.iconScale = {} end
-                local sc = vw.iconScale
+                if type(vw.iconSize) ~= "table" then vw.iconSize = {} end
+                local sc = vw.iconSize
                 local ICONS = {
-                    { "sidearm", "Sidearm", 1.3 }, { "primary", "Primary", 1.3 }, { "secondary", "Secondary", 1.3 },
+                    { "sidearm", "Sidearm", 1.0 }, { "primary", "Primary", 1.0 }, { "secondary", "Secondary", 1.0 },
                     { "knife", "Knife", 1.0 }, { "grenade", "Grenade", 1.0 }, { "bolt", "Bolt", 1.0 },
                     { "quick1", "Quickslot 1", 1.0 }, { "quick2", "Quickslot 2", 1.0 },
                     { "quick3", "Quickslot 3", 1.0 }, { "quick4", "Quickslot 4", 1.0 },
                     { "flashlight", "Flashlight", 1.0 }, { "nvg", "Night vision", 1.0 }, { "detector", "Detector", 1.0 },
                     { "binoculars", "Binoculars", 1.0 }, { "launcher", "Grenade launcher", 1.0 },
                     { "unarmed", "Bare hands", 1.0 }, { "guitar", "Guitar", 1.0 },
-                    { "fire", "Fire mode", 1.0 }, { "ammo", "Ammo type", 1.0 },
                 }
                 for _, it in ipairs(ICONS) do
                     local c, v = imgui.slider_float(it[2] .. "##vwIcon_" .. it[1], tonumber(sc[it[1]]) or it[3], 0.5, 1.6)

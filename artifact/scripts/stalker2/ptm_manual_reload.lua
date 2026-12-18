@@ -313,18 +313,22 @@ local function learnedProfile(need)
     local key = need or "any"
     local c = learnedCache[key]
     local now = os.clock()
-    if c and now - c.at < LEARNED_CACHE_S and c.montage == currentReloadMontageName then return c.value end
+    -- Under-barrel launcher switched in (M.launcher, further down): only a launcher profile (the grenade's grip), and
+    -- never one otherwise - the last reload's montage may be the other kind.
+    local wantLauncher = M.launcher ~= nil and M.launcher.activeKey ~= nil
+    if c and now - c.at < LEARNED_CACHE_S and c.montage == currentReloadMontageName and c.launcher == wantLauncher then return c.value end
     local value = nil
     local rig = currentRigName()
     if rig ~= nil then
         local p = currentReloadMontageName and reloadAnalyzer.getProfile(currentReloadMontageName) or nil
-        if p and p.rig == rig and not p.failed and (need == nil or p[need] ~= nil) then
+        if p and p.rig == rig and not p.failed and (need == nil or p[need] ~= nil)
+           and (p.launcher == true) == wantLauncher then
             value = p
         else
-            value = reloadAnalyzer.findForRig(rig, need)
+            value = reloadAnalyzer.findForRig(rig, need, wantLauncher)
         end
     end
-    learnedCache[key] = { at = now, montage = currentReloadMontageName, value = value }
+    learnedCache[key] = { at = now, montage = currentReloadMontageName, value = value, launcher = wantLauncher }
     return value
 end
 
@@ -794,6 +798,8 @@ end
 -- recur on other weapons.
 -- quiet: no debug prints (the belt pouch looks the ammo mesh up while idle).
 local function collectMagMeshes(weaponMesh, profile, quiet)
+    -- launcher variant: nothing on the rifle belongs to this reload (its bullet meshes would match the tube-fed filter)
+    if profile ~= nil and profile.launcherKey ~= nil then return {} end
     local mags = {}
     local allNames = {}
     pcall(function()
@@ -945,7 +951,371 @@ end
 -- (2026-10-17) and could give the fresh one an empty mesh. The fresh mag (hand + belt pouch) takes the full
 -- one, the ejected mag the empty one. Rhino / tube-fed rounds have no full / empty pairs: first live child, as before.
 -- wantEmpty: returns nil when the weapon has no empty mag mesh (caller falls back to the full one).
+-- ---------------------------------------------------------------------------
+-- Under-barrel grenade launchers (2026-12-18).
+-- While the launcher is switched in ("prepped"), the game's reload loads the LAUNCHER (its own montage, e.g.
+-- MG_fp_kharod_grenlaunch_reload); pawn.Mesh.AnimScriptInstance.WeaponData.AttachMesh is the launcher's skeletal
+-- mesh whenever one is fitted, and FirearmData.IdleType says whether it is switched in (M.launcher.mesh). Before this the rifle's box-mag profile caught that reload:
+-- the rifle magazine dropped out and a mag reload had to be done to get a grenade in.
+-- Now a prepped launcher is its own reload variant ("launcher", like the M860's bigmag / tube): tube-fed, one
+-- round, nothing ejected - grab a grenade at the hip, bring it to the launcher, let go (the RPG-7 flow). The insert
+-- box sits on the LAUNCHER mesh (M.getActiveMagMesh / getActiveMagSocket -> Entry.lua).
+-- The launcher mesh has no child for its round (bones jnt_m406_charge / jnt_vog25_charge, shown and hidden by the
+-- animation), so the grenade in the hand is the ammo item's static mesh, by path.
+-- State lives on M.launcher: this file is at Lua's limit of 200 locals. The launcher mesh is game-owned: always
+-- read from the pawn at the moment of use, never kept.
+M.launcher = { activeKey = nil }
+M.launcher.PROFILES = { -- by the launcher's skeletal mesh name, lowercase prefix
+    -- introJumpTicks 105 = the reload plays for 1.75 s, then freezes: the launcher is open and empty while the
+    -- grenade is in the hand. From the game's own montage notifies (read from the paks 2026-12-18), the same within
+    -- 0.25 s on the Kharod, AR416, GP37 and Arev: open sound 0.5-0.7 s, spent shell hidden 1.43-1.66 s, new round
+    -- pushed in ~2.7 s, ammo added (WeaponAction) 3.0-3.3 s. So 1.75 s is after the shell is gone and well before
+    -- the ammo. The new round's bone is already shown by then (riding the game's hand): hidden while parked.
+    -- boxSocket / boxOffset: the insert box on the launcher's fixed root bone, moved to where the round sits at rest
+    -- (measured live in component space: jnt_offset x 16.4 z 1.4, round seat x 34.2 z 0.1; X = the tube). Not on the
+    -- round's own bone: that one is in the game's hand, away from the launcher, at the freeze.
+    -- closeStart / closeEnd (montage seconds): the part of the finish that is played at real speed - the barrel
+    -- sliding shut (Kharod 2.88-3.18 s, learned) and the ammo notify (<= 3.30 s on all four rifles). See stepFinish.
+    ["sk_gla"]             = { introJumpTicks = 105, boxSocket = "jnt_offset", boxOffset = { 17.8, 0.0, -1.2 },
+                               closeStart = 2.78, closeEnd = 3.33,
+                               round = "StaticMesh /Game/_Stalker_2/items/ammo/SM_amm_gl_40mm_m406_charge.SM_amm_gl_40mm_m406_charge" },
+    ["sk_gl01_ru_glaunch"] = { round = "StaticMesh /Game/_Stalker_2/items/ammo/SM_amm_gl_40mm_vog25_charge.SM_amm_gl_40mm_vog25_charge" },
+    ["sk_grim0_glaunch"]   = { round = "StaticMesh /Game/_Stalker_2/items/ammo/SM_amm_gl_40mm_vog25_charge.SM_amm_gl_40mm_vog25_charge" },
+    -- Holemaker (under-barrel shotgun, 2026-12-18): a magazine reload on the attachment, then its bolt racked. The
+    -- magazine and the bolt are part of the launcher's SKINNED mesh (bones jnt_clip_base / jnt_coking_handle; material
+    -- slots: one *_mag, one amm_* for the shells, one for the body) - no parts to hide or to copy. So:
+    --   * "magazine out" = those material sections hidden on the launcher (ShowMaterialSection);
+    --   * the magazine in the hand / dropping out = a second copy of the launcher mesh showing only those sections,
+    --     hung on a plain holder so that the holder's origin is the magazine bone. magRest = that bone in the copy's
+    --     REFERENCE pose (it has no animation): 14.459, 0, -7.335 from the skeleton asset. NOT the live launcher's
+    --     30.46, 0, -8.86: there the idle animation has moved jnt_offset (the bones' parent) by 16.0, 0, -1.5 to fit
+    --     the rifle - with that value the magazine sat 16 cm off in the hand (first version);
+    --   * every freeze point comes from the game's own reload, timed once per montage by reload_analyzer
+    --     (launcherTimes: when the magazine bone and the bolt bone are away from rest).
+    ["sk_gl02_bucklaunch"] = { variant = "holemaker",
+                               skeletal = "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/attaches/BuckLauncher/SK_gl02_bucklaunch.SK_gl02_bucklaunch",
+                               magBone = "jnt_clip_base", boltBone = "jnt_coking_handle", magRest = { 14.459, 0.0, -7.335 },
+                               -- insert box on the fixed root, at the magazine well (jnt_offset x16.0 z-1.5 at rest)
+                               boxSocket = "jnt_offset", boxOffset = { 14.5, 0.0, -9.5 } },
+}
+-- where the insert box goes on the launcher mesh: the round's seat in the tube, else the muzzle
+M.launcher.SOCKETS = { "jnt_m406_charge", "jnt_vog25_charge", "GLaunchMuzzleFOV", "jnt_offset" }
+
+-- The launcher mesh while the launcher is SWITCHED IN, else nil.
+-- WeaponData.AttachMesh alone is not that (2026-12-18, first version): it is set whenever a launcher is fitted, so
+-- the rifle lost its magazine reload with the launcher merely attached. The game's own state is
+-- WeaponData.FirearmData.IdleType (EWeaponIdleType, names read live): 0 Default, 1 GrenLauncher (fitted),
+-- 2 GrenLauncherAction (switched in), 3 BuckLauncher, 4 BuckLauncherAction. pawn:GetWeaponAttachMeshType() is no
+-- use either: EAttachType 5 with the launcher fitted, switched in or not.
+-- anyState = true: the fitted launcher whether switched in or not (for putting its animation / bones back).
+M.launcher.ACTIVE_IDLE = { [2] = true, [4] = true }
+function M.launcher.mesh(pawn, anyState)
+    local mesh = nil
+    pcall(function()
+        pawn = pawn or uevr.api:get_local_pawn(0)
+        local wd = pawn.Mesh.AnimScriptInstance.WeaponData
+        if not anyState and not M.launcher.ACTIVE_IDLE[wd.FirearmData.IdleType] then return end
+        local m = wd.AttachMesh
+        if m ~= nil and (m.SkeletalMesh or m.SkinnedAsset) ~= nil then mesh = m end
+    end)
+    return mesh
+end
+
+-- the PROFILES key of the prepped launcher; nil = none prepped (or a mesh that is no known launcher)
+function M.launcher.key(pawn)
+    local mesh = M.launcher.mesh(pawn)
+    if mesh == nil then return nil end
+    local name = nil
+    pcall(function() name = string.lower((mesh.SkeletalMesh or mesh.SkinnedAsset):get_fname():to_string()) end)
+    if name == nil then return nil end
+    local best = nil
+    for k in pairs(M.launcher.PROFILES) do
+        if string.sub(name, 1, #k) == k and (best == nil or #k > #best) then best = k end
+    end
+    return best
+end
+
+function M.launcher.socket(pawn, preferred)
+    local mesh = M.launcher.mesh(pawn)
+    local found = nil
+    if mesh ~= nil then
+        pcall(function()
+            if preferred ~= nil and mesh:DoesSocketExist(preferred) then found = preferred return end
+            for _, s in ipairs(M.launcher.SOCKETS) do
+                if mesh:DoesSocketExist(s) then found = s break end
+            end
+        end)
+    end
+    return found
+end
+
+-- the launcher insert box's default offset on its socket {x, y, z} (Entry.lua), nil = none
+function M.getLauncherBoxOffset()
+    return activeProfile ~= nil and activeProfile.launcherKey ~= nil and activeProfile.launcherBoxOffset or nil
+end
+
+-- the launcher has its own animation (its montage runs beside the character's and the rifle's): parked, fast
+-- forwarded and reset together with them. paused / rate nil = leave as is.
+function M.launcher.setAnim(pawn, paused, rate)
+    local mesh = M.launcher.mesh(pawn, true)
+    if mesh == nil then return end
+    pcall(function()
+        if paused ~= nil then mesh.bPauseAnims = paused end
+        if rate ~= nil then mesh.GlobalAnimRateScale = rate end
+    end)
+end
+
+-- While the reload is parked with the launcher open, the game's animation already shows the NEW round, riding a
+-- hand that is not there in VR: hidden until the grenade goes in. Only bones that were visible are hidden, and
+-- only those are shown again (the launcher carries bones for both round types; the unused one stays hidden).
+-- Round bones only, as named in the launchers' own AnimNotify_HideBones lists: SK_gla jnt_m406_charge /
+-- jnt_vog25_charge, the RU launcher jnt_bullet, the Grim's jnt_vog25_charge. NOT "jnt_wpn_gl_40mm_vog25_charge" /
+-- "jnt_wpn_gl_grim0_40mm_vog25_charge": despite the name those are the RU / Grim launchers' ROOT bones (the
+-- "jnt_wpn_*" bone is the root in these rigs) - hiding one hid the whole launcher during the reload (2026-12-18).
+M.launcher.ROUND_BONES = { "jnt_m406_charge", "jnt_vog25_charge", "jnt_bullet" }
+-- hidden by that mistake and possibly still hidden on a live launcher: shown again by release()
+M.launcher.ROOT_BONES = { "jnt_wpn_gl_40mm_vog25_charge", "jnt_wpn_gl_grim0_40mm_vog25_charge" }
+-- hideActive: from the moment a launcher reload is caught until its fast finish is over, the round is hidden again
+-- EVERY frame (post-stereo, i.e. after the frame's animation and before it is drawn): the animation itself shows
+-- the new round part way through its opening (AnimNotify_HideBones, ~1.4-1.7 s), which a single hide at the freeze
+-- came too late for - a second grenade was seen riding in before the launcher froze open.
+M.launcher.fnames = {}
+function M.launcher.hideRound(pawn)
+    local mesh = M.launcher.mesh(pawn, true)
+    if mesh == nil then return end
+    local hidden = M.launcher.hiddenBones or {}
+    for _, b in ipairs(M.launcher.ROUND_BONES) do
+        pcall(function()
+            local fn = M.launcher.fnames[b]
+            if fn == nil then
+                fn = uevrUtils.fname_from_string(b)
+                M.launcher.fnames[b] = fn
+            end
+            if mesh:GetBoneIndex(fn) >= 0 and not mesh:IsBoneHiddenByName(fn) then
+                mesh:HideBoneByName(fn, 0) -- PBO_None
+                table.insert(hidden, b)
+            end
+        end)
+    end
+    M.launcher.hiddenBones = hidden
+end
+
+function M.launcher.showRound(pawn)
+    M.launcher.hideActive = false
+    local hidden = M.launcher.hiddenBones
+    M.launcher.hiddenBones = nil
+    if hidden == nil or #hidden == 0 then return end
+    local mesh = M.launcher.mesh(pawn, true)
+    if mesh == nil then return end
+    for _, b in ipairs(hidden) do
+        pcall(function() mesh:UnHideBoneByName(uevrUtils.fname_from_string(b)) end)
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Finish by section (2026-12-18). After the insert the rest of the game's reload used to run at 20x for 0.7 s:
+-- the barrel snapped shut and the gun jumped back. Now the speed follows the montage position, per tick:
+--   skip  : up to closeStart - only the game's hand carrying its (hidden) round: as fast as lands exactly on it;
+--   close : closeStart..closeEnd at real speed - the barrel slides shut and the game adds the ammo;
+--   tail  : the rest (gun and hands settling, the action lock ending) at TAIL_RATE, eased rather than jumped.
+-- Only for launcher profiles with a closeStart; the others keep the plain fast finish. While it runs, the normal
+-- rate-restore timers are pushed out to FINISH_TIMEOUT_S and pulled in when it is over (on_pre_engine_tick), so
+-- every "a reload is still finishing" check in this file keeps working unchanged.
+M.launcher.TAIL_RATE = 4.0
+M.launcher.FINISH_TIMEOUT_S = 5.0
+-- The finish is a list of steps over the montage position: skip (as fast as lands exactly on `to`), play (real speed
+-- up to `to`), wait (frozen until the bolt is racked by hand); after the last step the tail runs at TAIL_RATE.
+function M.launcher.beginFinish(p)
+    M.launcher.finish = nil
+    local lp = M.launcher.PROFILES[p.launcherKey]
+    if lp == nil then return false end
+    local steps = nil
+    if p.launcherSkeletal ~= nil then
+        -- Holemaker: the game's magazine (hidden since it left) is shown just before it seats and slides in at real
+        -- speed; an empty reload then stops in front of the bolt pull and waits for the rack.
+        local L = p.launcherTimes
+        if L == nil or L.mag == nil then return false end
+        local seat = L.mag.last
+        steps = { { mode = "skip", to = seat - 0.18, after = "showMag" } }
+        if L.bolt ~= nil and L.bolt.first > seat then
+            table.insert(steps, { mode = "play", to = seat + 0.08 })
+            table.insert(steps, { mode = "skip", to = L.bolt.first - 0.03 })
+            table.insert(steps, { mode = "wait" })
+            table.insert(steps, { mode = "play", to = L.bolt.last + 0.12 })
+        else
+            table.insert(steps, { mode = "play", to = seat + 0.25 })
+        end
+    elseif lp.closeStart ~= nil then
+        local closeStart = lp.closeStart
+        -- learned from this weapon's own reload: the hand on the barrel while it closes (item gl:jnt_shutter, t0 = start)
+        pcall(function()
+            local prof = reloadAnalyzer.getProfile(currentReloadMontageName)
+            local it = prof and prof.launcher and prof.item
+            if it and it.bone == "gl:jnt_shutter" and type(it.t0) == "number" then
+                closeStart = math.max(lp.closeStart - 0.3, math.min(lp.closeStart + 0.3, it.t0 - 0.12))
+            end
+        end)
+        steps = { { mode = "skip", to = closeStart }, { mode = "play", to = lp.closeEnd or (closeStart + 0.55) } }
+    else
+        return false
+    end
+    M.launcher.finish = { steps = steps, index = 1, montage = p.cachedCharMontage, boltBone = p.boltBone,
+        deadline = os.clock() + M.launcher.FINISH_TIMEOUT_S }
+    return true
+end
+
+-- Rack by hand (the wait step): left grip closed with the hand at the bolt handle, then pulled RACK_PULL_CM while
+-- held. The bolt itself is skinned and animation-driven, so it does not follow the hand: the pull lets the game's
+-- own bolt animation play at real speed.
+M.launcher.RACK_GRAB_CM = 18.0
+M.launcher.RACK_PULL_CM = 3.5
+function M.launcher.stepRackWait(pawn, f)
+    if not isAlive(leftHandComp) then return false end
+    local gripDown = (currentButtons & GRIP_BUTTON) ~= 0
+    local hand = leftHandComp:K2_GetComponentLocation()
+    if f.grab == nil then
+        if gripDown then
+            local mesh = M.launcher.mesh(pawn, true)
+            local h = mesh ~= nil and mesh:GetSocketLocation(uevrUtils.fname_from_string(f.boltBone or "jnt_offset")) or nil
+            if h ~= nil then
+                local d = math.sqrt((hand.X - h.X) ^ 2 + (hand.Y - h.Y) ^ 2 + (hand.Z - h.Z) ^ 2)
+                if d <= M.launcher.RACK_GRAB_CM then
+                    f.grab = { x = hand.X, y = hand.Y, z = hand.Z }
+                    pcall(function() uevrUtils.triggerHapticVibration(Handed.Left, 0, 0.03, 1000, 0.5) end)
+                end
+            end
+        end
+        return false
+    end
+    if not gripDown then
+        f.grab = nil
+        return false
+    end
+    local pull = math.sqrt((hand.X - f.grab.x) ^ 2 + (hand.Y - f.grab.y) ^ 2 + (hand.Z - f.grab.z) ^ 2)
+    if pull >= M.launcher.RACK_PULL_CM then
+        pcall(function() uevrUtils.triggerHapticVibration(Handed.Left, 0, 0.05, 1000, 1.0) end)
+        return true
+    end
+    return false
+end
+
+-- per tick; true = the finish is over (or could not be followed): hand back to the normal rate restore
+function M.launcher.stepFinish(delta)
+    local f = M.launcher.finish
+    if f == nil then return false end
+    local done = false
+    local ok = pcall(function()
+        local pawn = uevr.api:get_local_pawn(0)
+        local cm = pawn.Mesh
+        local ai = cm.AnimScriptInstance
+        local wm = resolveWeaponMesh(pawn)
+        local step = f.steps[f.index]
+        if step ~= nil and step.mode == "wait" then
+            if not f.paused then
+                f.paused = true
+                cm.bPauseAnims = true
+                if wm ~= nil then wm.bPauseAnims = true end
+                M.launcher.setAnim(pawn, true, 1.0)
+            end
+            if not M.launcher.stepRackWait(pawn, f) then return end
+            f.paused = false
+            f.index = f.index + 1
+            f.deadline = os.clock() + M.launcher.FINISH_TIMEOUT_S
+            cm.bPauseAnims = false
+            if wm ~= nil then wm.bPauseAnims = false end
+            M.launcher.setAnim(pawn, false, 1.0)
+            step = f.steps[f.index]
+        end
+        if os.clock() > f.deadline or not ai:Montage_IsPlaying(f.montage) then done = true return end
+        local pos = ai:Montage_GetPosition(f.montage)
+        while step ~= nil and step.to ~= nil and pos >= step.to - (step.mode == "skip" and 0.02 or 0.0) do
+            if step.after == "showMag" then M.launcher.setMagShown(pawn, true) end
+            f.index = f.index + 1
+            step = f.steps[f.index]
+        end
+        if step ~= nil and step.mode == "wait" then
+            -- frozen NOW: left to the next tick, the skip rate of this one ran on into the bolt animation
+            f.paused = true
+            cm.bPauseAnims = true
+            if wm ~= nil then wm.bPauseAnims = true end
+            M.launcher.setAnim(pawn, true, 1.0)
+            cm.GlobalAnimRateScale = 1.0
+            if wm ~= nil then wm.GlobalAnimRateScale = 1.0 end
+            return
+        end
+        local rate = 1.0
+        if step == nil then
+            rate = M.launcher.TAIL_RATE
+        elseif step.mode == "skip" then
+            -- one tick advances delta x rate: never past the target
+            rate = math.max(1.0, math.min(SHELL_INSERT_RATE, (step.to - pos) / math.max(delta or 0, 0.004)))
+        end
+        cm.GlobalAnimRateScale = rate
+        if wm ~= nil then wm.GlobalAnimRateScale = rate end
+        M.launcher.setAnim(pawn, nil, rate)
+    end)
+    if done or not ok then
+        M.launcher.finish = nil
+        return true
+    end
+    return false
+end
+
+-- everything this module does to the launcher, undone: bones shown, animation running at normal speed
+function M.launcher.release(pawn)
+    -- a finish frozen in front of the bolt pull has the character and the weapon paused too
+    if M.launcher.finish ~= nil and M.launcher.finish.paused then
+        pcall(function()
+            local rp = pawn or uevr.api:get_local_pawn(0)
+            rp.Mesh.bPauseAnims = false
+            local wm = resolveWeaponMesh(rp)
+            if wm ~= nil then wm.bPauseAnims = false end
+        end)
+    end
+    M.launcher.finish = nil
+    M.launcher.pauseIn = nil
+    M.launcher.magOutAt = nil
+    if M.launcher.setMagShown ~= nil and M.launcher.magHidden then M.launcher.setMagShown(pawn, true) end
+    if M.launcher.clearDrop ~= nil then M.launcher.clearDrop() end
+    M.launcher.showRound(pawn)
+    M.launcher.setAnim(pawn, false, 1.0)
+    local mesh = M.launcher.mesh(pawn, true)
+    if mesh ~= nil then
+        for _, b in ipairs(M.launcher.ROOT_BONES) do
+            pcall(function()
+                local fn = uevrUtils.fname_from_string(b)
+                if mesh:GetBoneIndex(fn) >= 0 and mesh:IsBoneHiddenByName(fn) then mesh:UnHideBoneByName(fn) end
+            end)
+        end
+    end
+end
+
+-- the grenade's static mesh (loaded once if the game has not got it in memory)
+function M.launcher.round(p)
+    local path = p.proxyMesh or p.launcherSkeletal -- the Holemaker: the launcher's own skeletal mesh
+    if path == nil then return nil end
+    local asset = findUObjectCached(path)
+    if asset == nil and not p.roundLoadTried then
+        p.roundLoadTried = true
+        pcall(function() uevrUtils.getLoadedAsset(path) end)
+        findMissUntil[path] = nil
+        asset = findUObjectCached(path)
+    end
+    return asset
+end
+
+-- the mesh the insert box belongs on, when it is not the weapon itself (Entry.lua)
+function M.getActiveMagMesh()
+    if activeProfile ~= nil and activeProfile.launcherKey ~= nil then return M.launcher.mesh() end
+    return nil
+end
+
 local function pickMagAsset(weaponMesh, profile, wantEmpty)
+    -- launcher variant: never one of the rifle's own magazines / rounds
+    if profile ~= nil and profile.launcherKey ~= nil then
+        if wantEmpty then return nil end
+        return M.launcher.round(profile)
+    end
     if weaponMesh == nil then return nil end
     local entries = magMeshes
     if #entries == 0 or cachedWeaponMeshAddr ~= objAddr(weaponMesh) then
@@ -1046,6 +1416,58 @@ local function applyForegroundFOV(comp)
     end)
 end
 
+-- Holemaker magazine (see its M.launcher.PROFILES entry). Sections by material name: the magazine and its shells.
+function M.launcher.isMagMaterial(name)
+    name = string.lower(tostring(name))
+    return string.find(name, "_mag", 1, true) ~= nil or string.find(name, "amm_", 1, true) ~= nil
+end
+
+-- the magazine sections of the live launcher shown / hidden
+function M.launcher.setMagShown(pawn, shown)
+    local mesh = M.launcher.mesh(pawn, true)
+    if mesh == nil then return end
+    pcall(function()
+        for i = 0, mesh:GetNumMaterials() - 1 do
+            local mat = mesh:GetMaterial(i)
+            if mat ~= nil and M.launcher.isMagMaterial(mat:get_fname():to_string()) then
+                for lod = 0, 3 do mesh:ShowMaterialSection(i, 0, shown, lod) end
+            end
+        end
+    end)
+    M.launcher.magHidden = not shown
+end
+
+-- a copy of the launcher mesh showing only its magazine, to hang under a holder (spawnMagProxy)
+function M.launcher.buildMagMesh(pawn, p)
+    local asset = M.launcher.round(p)
+    if asset == nil then return nil end
+    local comp = nil
+    local ok = pcall(function()
+        comp = uevr.api:add_component_by_class(pawn, findUObjectCached("Class /Script/Engine.SkeletalMeshComponent"))
+        markOwn(comp, pawn)
+        if comp.SetSkinnedAssetAndUpdate ~= nil then comp:SetSkinnedAssetAndUpdate(asset, true) else comp:SetSkeletalMesh(asset, true) end
+        comp:SetCollisionEnabled(0)
+        -- the live launcher's own material instances (same look, same depth settings)
+        local live = M.launcher.mesh(pawn, true)
+        for i = 0, comp:GetNumMaterials() - 1 do
+            local mat = live ~= nil and live:GetMaterial(i) or nil
+            if mat ~= nil then comp:SetMaterial(i, mat) else mat = comp:GetMaterial(i) end
+            if mat == nil or not M.launcher.isMagMaterial(mat:get_fname():to_string()) then
+                for lod = 0, 3 do comp:ShowMaterialSection(i, 0, false, lod) end
+            end
+        end
+        comp:SetHiddenInGame(false)
+    end)
+    if not ok then
+        if comp ~= nil then
+            local c = comp
+            pcall(function() c:K2_DestroyComponent(c) end)
+        end
+        return nil
+    end
+    return comp
+end
+
 local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
     weaponMesh = weaponMesh or resolveWeaponMesh(pawn)
     local smClass = getSmClass()
@@ -1068,6 +1490,27 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
         return nil
     end
     markOwn(proxy, pawn)
+    -- Holemaker: the holder stays empty; the magazine-only copy of the launcher hangs under it so that the holder's
+    -- origin is the magazine bone. Cleaned up with the holder (aggregateChildren).
+    if profile.launcherSkeletal ~= nil then
+        local magMesh = M.launcher.buildMagMesh(pawn, profile)
+        if magMesh == nil then
+            local c = proxy
+            pcall(function() c:K2_DestroyComponent(c) end)
+            print("[Reload] ERROR: launcher magazine mesh could not be built")
+            return nil
+        end
+        local rest = profile.magRest or { 0, 0, 0 }
+        pcall(function()
+            magMesh:K2_AttachToComponent(proxy, uevrUtils.fname_from_string("None"), 2, 2, 2, false)
+            magMesh:K2_SetRelativeLocationAndRotation(uevrUtils.vector(-rest[1], -rest[2], -rest[3]),
+                uevrUtils.rotator(0, 0, 0), false, {}, false)
+        end)
+        aggregateChildren[proxy] = { magMesh }
+        pcall(function() proxy:SetCollisionEnabled(0) end)
+        proxy:SetHiddenInGame(false)
+        return proxy
+    end
     if not profile.cachedMeshAsset then
         profile.cachedMeshAsset = pickMagAsset(weaponMesh, profile, false)
         if profile.cachedMeshAsset then
@@ -1163,6 +1606,45 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
     proxy:SetHiddenInGame(false)
     applyForegroundFOV(proxy)
     return proxy
+end
+
+-- Holemaker: the old magazine leaves - its sections on the launcher are hidden and a copy drops out of the well
+-- (a plain scripted fall for DROP_S; the ejected-magazine physics actor needs a static mesh).
+M.launcher.DROP_S = 1.5
+function M.launcher.clearDrop()
+    local d = M.launcher.drop
+    M.launcher.drop = nil
+    if d ~= nil and d.proxy ~= nil then destroyProxy(d.proxy, nil) end
+end
+
+function M.launcher.ejectMag(pawn)
+    M.launcher.magOutAt = nil
+    local p = activeProfile
+    if p == nil or p.launcherSkeletal == nil then return end
+    M.launcher.clearDrop()
+    local loc, rot = nil, nil
+    pcall(function()
+        local mesh = M.launcher.mesh(pawn, true)
+        local fn = uevrUtils.fname_from_string(p.magBone)
+        loc, rot = mesh:GetSocketLocation(fn), mesh:GetSocketRotation(fn)
+    end)
+    M.launcher.setMagShown(pawn, false)
+    if loc == nil then return end
+    local proxy = spawnMagProxy(pawn, p, true, nil)
+    if not isAlive(proxy) then return end
+    pcall(function() proxy:K2_SetWorldLocationAndRotation(loc, rot, false, {}, true) end)
+    M.launcher.drop = { proxy = proxy, v = 60.0, t = 0 }
+end
+
+function M.launcher.stepDrop(delta)
+    local d = M.launcher.drop
+    if d == nil then return end
+    d.t = d.t + (delta or 0)
+    d.v = d.v + 980.0 * (delta or 0)
+    local ok = isAlive(d.proxy) and pcall(function()
+        d.proxy:K2_AddWorldOffset(uevrUtils.vector(0, 0, -d.v * (delta or 0)), false, {}, true)
+    end)
+    if not ok or d.t >= M.launcher.DROP_S then M.launcher.clearDrop() end
 end
 
 -- Resolves the component the proxy should be parented to. Prefers the left VR hand
@@ -1281,6 +1763,8 @@ end
 
 uevrUtils.registerPostCalculateStereoViewCallback(function(device, view_index)
     if ejectHideUntil > 0 then hideNewEjectedMagazine() end
+    -- launcher reload in progress: the game's own round stays hidden (see M.launcher.hideRound)
+    if M.launcher.hideActive and view_index == 0 then M.launcher.hideRound(nil) end
 end)
 
 -- ---------------------------------------------------------------------------
@@ -1411,6 +1895,7 @@ local function doAbort(pawn, weaponMesh)
             weaponMesh.GlobalAnimRateScale = 1.0
         end)
     end
+    if M.launcher.activeKey ~= nil then M.launcher.release(pawn) end
     if interceptedCharMontage then
         pcall(function()
             local abortPawn = pawn or uevr.api:get_local_pawn(0)
@@ -1458,6 +1943,7 @@ uevr.sdk.callbacks.on_script_reset(function()
             wm.bPauseAnims = false
             wm.GlobalAnimRateScale = 1.0
         end
+        M.launcher.release(pawn)
     end)
     pcall(function() require("libs/hands").setInputLocked(Handed.Left, false) end)
 end)
@@ -1527,7 +2013,7 @@ function M.isActive()
     -- "not ptmReload.isActive()" check around the reload-attachment block) - without this,
     -- a two-handed shotgun that runs dry leaves the left hand visually stuck to the gun
     -- instead of freeing it to reach for a shell.
-    return currentState ~= STATE_IDLE or tubeFedReloadParked
+    return currentState ~= STATE_IDLE or tubeFedReloadParked or M.launcher.finish ~= nil
 end
 
 -- True while player is physically gripping any proxy mag/shell (eject, fresh, or shell).
@@ -1562,9 +2048,12 @@ function M.isIdleForLearning()
         and not charAnimResetArmed and not weaponAnimResetArmed
 end
 
--- twohandedaim.lua: no two-handed aim while the left hand reaches for the slide / handle
+-- twohandedaim.lua: no two-handed aim while a manual reload is in progress (2026-12-18; before: only while the left
+-- hand reached for the slide / handle). The left hand is busy with the magazine / shell / grenade and passes the
+-- fore-end on its way - with the under-barrel launcher the insert point IS the two-handing zone. Also while a caught
+-- reload waits for its round (parked) or is still running its opening (intro jump).
 _G.ptmBlocksTwoHanding = function()
-    return currentState == STATE_AWAIT_RACK
+    return currentState ~= STATE_IDLE or tubeFedReloadParked or animJumpActive or M.launcher.finish ~= nil
 end
 
 -- Called from Entry.lua each tick (after currentPreset:Update) to cache
@@ -1733,6 +2222,7 @@ function M.init(leftHand, weaponName)
                 end)
             end
         end
+        if M.launcher.activeKey ~= nil then M.launcher.release(resetPawn) end
         if (charAnimResetArmed or charAnimFastForwardArmed) and resetPawn then
             pcall(function()
                 local cm = resetPawn.Mesh
@@ -1874,6 +2364,30 @@ function M.init(leftHand, weaponName)
         activeProfile.cachedMeshAsset = nil
         activeProfile.cachedEmptyMeshAsset = nil
 
+        -- Under-barrel launcher prepped: its own reload variant instead of the rifle's (see M.launcher).
+        M.launcher.activeKey = M.launcher.key(uevr.api:get_local_pawn(0))
+        if M.launcher.activeKey ~= nil then
+            -- its animation back to normal, whatever an earlier reload left on it
+            M.launcher.release(nil)
+            local lp = M.launcher.PROFILES[M.launcher.activeKey]
+            if lp.native then
+                -- no profile = nothing is caught: this launcher's reload plays as the game's own
+                activeProfile = nil
+                print("[Reload] " .. weaponName .. ": " .. M.launcher.activeKey .. " prepped - its reload is left to the game.")
+            else
+                activeProfile = { id = weaponName, launcherKey = M.launcher.activeKey, proxyVariant = lp.variant or "launcher",
+                    isTubeFed = true, openCylinderTime = true, introJumpTicks = lp.introJumpTicks or 1,
+                    proxyMesh = lp.round, magSocket = M.launcher.socket(nil, lp.boxSocket),
+                    launcherSkeletal = lp.skeletal, magBone = lp.magBone, boltBone = lp.boltBone, magRest = lp.magRest }
+                -- the default offset belongs to the profile's own socket only
+                if lp.boxSocket ~= nil and activeProfile.magSocket == lp.boxSocket then
+                    activeProfile.launcherBoxOffset = lp.boxOffset
+                end
+                print("[Reload] " .. weaponName .. ": launcher " .. M.launcher.activeKey .. " prepped - grenade reload (insert at "
+                    .. tostring(activeProfile.magSocket) .. ").")
+            end
+        end
+
         -- Clear any stale discovery-cache entry for this weapon so a fresh scan
         -- is performed if the previous attempt returned nil.
         discoveryCache[weaponName] = nil
@@ -1893,6 +2407,7 @@ function M.init(leftHand, weaponName)
         print("[Reload] Initialized for weapon: " .. weaponName)
     else
         activeProfile = nil
+        M.launcher.activeKey = nil
         print("[Reload] No weapon - reload disabled.")
     end
 end
@@ -1904,23 +2419,34 @@ end
 -- bigmag meshes can attach after the equip, and an inventory swap keeps the weapon name (so M.init
 -- would not run). On a change the profile is rebuilt, which also swaps the reload data
 -- (box mag vs tube-fed).
-local VARIANT_RECHECK_S = 1.0
+-- Also "launcher" while an under-barrel launcher is prepped (any weapon, see M.launcher): looked at 4 times a second
+-- for every weapon - the launcher is switched in and out with the weapon in the hands.
+local VARIANT_RECHECK_S = 0.25
 local variantRecheckAt  = 0
 function M.getProxyVariant()
     local p = activeProfile
-    if p == nil or p.variantCheckKey == nil then return nil end
+    if lastInitWeaponName == nil then return nil end
     local now = os.clock()
     if now >= variantRecheckAt and currentState == STATE_IDLE and not tubeFedReloadParked
+       and not tubeFedSpoofPending and not spoofingTacticalReload
        and not animJumpActive and not charAnimResetArmed and not weaponAnimResetArmed then
         variantRecheckAt = now + VARIANT_RECHECK_S
-        local live = isM860BigmagEquipped() and "bigmag" or "tube"
-        if live ~= p.proxyVariant then
-            print("[Reload] " .. tostring(p.id) .. " variant changed " .. tostring(p.proxyVariant) .. " -> " .. live .. ", re-initialising.")
+        local liveLauncher = M.launcher.key(uevr.api:get_local_pawn(0))
+        if liveLauncher ~= M.launcher.activeKey then
+            print("[Reload] " .. tostring(lastInitWeaponName) .. " launcher " .. tostring(M.launcher.activeKey) .. " -> " .. tostring(liveLauncher) .. ", re-initialising.")
             M.init(lastInitLeftHand, lastInitWeaponName)
             return activeProfile and activeProfile.proxyVariant or nil
         end
+        if p ~= nil and p.variantCheckKey ~= nil then
+            local live = isM860BigmagEquipped() and "bigmag" or "tube"
+            if live ~= p.proxyVariant then
+                print("[Reload] " .. tostring(p.id) .. " variant changed " .. tostring(p.proxyVariant) .. " -> " .. live .. ", re-initialising.")
+                M.init(lastInitLeftHand, lastInitWeaponName)
+                return activeProfile and activeProfile.proxyVariant or nil
+            end
+        end
     end
-    return p.proxyVariant
+    return p and p.proxyVariant or nil
 end
 
 -- The next native reload that starts within `seconds` plays as the game's own reload, not caught: the VR
@@ -1930,6 +2456,7 @@ local nativeReloadAllowedUntil = 0
 function M.allowNextNativeReload(seconds)
     nativeReloadAllowedUntil = os.clock() + (tonumber(seconds) or 5)
 end
+function M.nativeReloadAllowed() return os.clock() < nativeReloadAllowedUntil end -- false again once it was used
 
 -- tryInterceptReload: auto empty-clip path.
 -- Pauses anims, ejects empty proxy immediately (no grip required),
@@ -1960,16 +2487,55 @@ function M.tryInterceptReload(charMontage, montageName)
         return
     end
 
+    -- The launcher was switched in / out within the last moment (M.getProxyVariant looks 4 times a second) and this
+    -- reload belongs to the other one: take the right profile first. Not with a spoof of ours in flight.
+    if not tubeFedSpoofPending and not spoofingTacticalReload and lastInitWeaponName ~= nil
+       and M.launcher.key(uevr.api:get_local_pawn(0)) ~= M.launcher.activeKey then
+        M.init(lastInitLeftHand, lastInitWeaponName)
+    end
+
     -- Hand-pose learning (reload_analyzer.lua): the first native reload of each montage plays out uncaught and
     -- is recorded; the manual reload then uses the grip / finger / rack poses learned from it.
     if reloadAnalyzer.isRecording() then return end
+    -- launcher reload: the launcher mesh's bones are recorded too (its round is one of them); a profile from before
+    -- that (2026-12-18: "nothing learned") is learned again once
+    local launcherExtra = nil
+    if activeProfile ~= nil and activeProfile.launcherKey ~= nil then
+        local launcherMesh = M.launcher.mesh()
+        if launcherMesh ~= nil then
+            launcherExtra = { mesh = launcherMesh, prefix = "gl:", itemMesh = activeProfile.proxyMesh or activeProfile.launcherSkeletal,
+                itemBone = activeProfile.launcherSkeletal ~= nil and activeProfile.magBone or nil,
+                magBone = activeProfile.magBone, boltBone = activeProfile.boltBone }
+            local old = reloadAnalyzer.getProfile(montageName)
+            if old ~= nil and (not old.launcher or (activeProfile.launcherSkeletal ~= nil and old.launcherTimes == nil)) then
+                reloadAnalyzer.relearn(montageName)
+            end
+        end
+    end
     if reloadAnalyzer.wantsReload(montageName) then
         spoofingTacticalReload = false
         tubeFedSpoofPending = false
-        if reloadAnalyzer.begin(charMontage, montageName) then
+        if reloadAnalyzer.begin(charMontage, montageName, launcherExtra) then
             print("[Reload] Learning hand poses from this native reload: " .. tostring(montageName))
             return
         end
+    end
+
+    -- Holemaker: every freeze point comes from the timings learned from this montage; without them the reload is
+    -- left to the game.
+    if activeProfile ~= nil and activeProfile.launcherSkeletal ~= nil then
+        local learned = reloadAnalyzer.getProfile(montageName)
+        local L = learned and learned.launcherTimes
+        if L == nil or L.mag == nil then
+            spoofingTacticalReload = false
+            tubeFedSpoofPending = false
+            print("[Reload] Holemaker: no learned timings for " .. tostring(montageName) .. " - native reload.")
+            return
+        end
+        activeProfile.launcherTimes = L
+        -- plays until the old magazine is clearly out, then freezes; the magazine is let go when it starts to move
+        activeProfile.introJumpTicks = math.floor((L.mag.first + 0.35) * ANIM_JUMP_REFERENCE_FPS)
+        M.launcher.magOutAt = L.mag.first
     end
 
     -- Rack to chamber: the game starts its EMPTY reload (MG_fp_m16_reload) or the tactical one
@@ -2028,6 +2594,7 @@ function M.tryInterceptReload(charMontage, montageName)
                 animJumpTargetSeconds = (p.introJumpTicks or 120) / ANIM_JUMP_REFERENCE_FPS
                 charMesh.bPauseAnims = false
                 if wm ~= nil then wm.bPauseAnims = false end
+                if p.launcherKey ~= nil then M.launcher.setAnim(pawn, false) end
                 print("[Reload][" .. p.id .. "] Auto-intercept: Jump sequence started (target=" .. string.format("%.3f", animJumpTargetSeconds) .. "s).")
             else
                 charMesh.bPauseAnims = true
@@ -2037,6 +2604,7 @@ function M.tryInterceptReload(charMontage, montageName)
                     wm.bPauseAnims = true
                     print("[Reload][" .. p.id .. "] Weapon anims PAUSED (auto intercept).")
                 end
+                if p.launcherKey ~= nil then M.launcher.setAnim(pawn, true) end
             end
         end
     end)
@@ -2054,6 +2622,10 @@ function M.tryInterceptReload(charMontage, montageName)
     -- mid-reload action - hide them here, unhidden again at INSERT.
     if p.isTubeFed then
         tubeFedReloadParked = true
+        if p.launcherKey ~= nil then
+            M.launcher.hideActive = true
+            M.launcher.hideRound(pawn)
+        end
         if p.hideShellsDuringReload then
             if cachedWeaponMeshAddr ~= objAddr(wm) or #magMeshes == 0 then
                 magMeshes = collectMagMeshes(wm, p)
@@ -2645,6 +3217,22 @@ local function completeShellInsert(pawn, weaponMesh, p)
         charMesh.GlobalAnimRateScale = SHELL_INSERT_RATE
         charAnimResetArmed           = true
         charAnimResetTime            = os.clock() + SHELL_INSERT_DURATION
+        -- launcher variant: its own animation runs out with them (rate put back with the weapon's below)
+        -- The game's own round stays hidden through the fast finish: its animation carries that round into the
+        -- launcher too, which showed as a second grenade going in. Shown again once the finish is over (where the
+        -- weapon's rate is put back), when it sits inside the closed launcher. hideRound here covers an insert
+        -- made before the freeze.
+        if p.launcherKey ~= nil then
+            M.launcher.pauseIn = nil
+            if M.launcher.magOutAt ~= nil then M.launcher.ejectMag(pawn) end -- inserted before the old one had left
+            M.launcher.hideRound(pawn)
+            M.launcher.setAnim(pawn, false, SHELL_INSERT_RATE)
+            -- finish by section (stepFinish): the restore timers wait for it instead of firing after 0.7 s
+            if M.launcher.beginFinish(p) then
+                weaponAnimResetTime = os.clock() + M.launcher.FINISH_TIMEOUT_S + 1.0
+                charAnimResetTime   = os.clock() + M.launcher.FINISH_TIMEOUT_S + 1.0
+            end
+        end
         print("[Reload][" .. p.id .. "] Shell inserted - parked reload fast-forwarded at " .. SHELL_INSERT_RATE .. "x.")
     end)
 
@@ -2781,6 +3369,8 @@ end
 local function startShellInsertGlide(pawn, weaponMesh, p)
     local duration = getInsertGlideTime()
     if duration <= 0 or p == nil or weaponMesh == nil then return false end
+    -- launcher variant: the glide runs on the weapon mesh's sockets; the launcher is another mesh - snap
+    if p.launcherKey ~= nil then return false end
     if not isAlive(shellProxy) then return false end
 
     local socketFName = magReload.getMagBoxSocketName()
@@ -3388,6 +3978,8 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
        and not charAnimResetArmed
        and not weaponAnimResetArmed
        and not animJumpActive
+       and M.launcher.pauseIn == nil  -- the launcher's delayed pause (a reload the game started parks in IDLE)
+       and M.launcher.finish == nil and M.launcher.drop == nil
        and ejectHideUntil == 0 then
         return
     end
@@ -3395,6 +3987,28 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
     -- the game-ejected mag hide window timed out (it is serviced from the post-stereo callback)
     if ejectHideUntil > 0 and os.clock() >= ejectHideUntil then
         endEjectHideWindow()
+    end
+
+    if M.launcher.pauseIn ~= nil then
+        M.launcher.pauseIn = M.launcher.pauseIn - 1
+        if M.launcher.pauseIn <= 0 then
+            M.launcher.pauseIn = nil
+            if tubeFedReloadParked then M.launcher.setAnim(nil, true) end -- still parked: not inserted meanwhile
+        end
+    end
+
+    -- launcher finish by section: sets this tick's speed; when it is over the restore blocks below run at once
+    if M.launcher.drop ~= nil then M.launcher.stepDrop(delta) end
+    if M.launcher.finish ~= nil then
+        if M.launcher.stepFinish(delta) then
+            weaponAnimResetTime = 0
+            charAnimResetTime   = 0
+        else
+            -- still running (or waiting for the rack, however long): the restore stays armed and out of reach
+            weaponAnimResetArmed, charAnimResetArmed = true, true
+            weaponAnimResetTime = os.clock() + M.launcher.FINISH_TIMEOUT_S + 1.0
+            charAnimResetTime   = weaponAnimResetTime
+        end
     end
 
     if animJumpActive then
@@ -3406,9 +4020,17 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
             -- for why: this is what makes the freeze point framerate-independent.
             if animJumpElapsed < animJumpTargetSeconds then
                 animJumpElapsed = animJumpElapsed + delta
+                if M.launcher.magOutAt ~= nil and animJumpElapsed >= M.launcher.magOutAt then M.launcher.ejectMag(pawn) end
             else
+                if M.launcher.magOutAt ~= nil then M.launcher.ejectMag(pawn) end
                 pawn.Mesh.bPauseAnims = true
                 if wm ~= nil then wm.bPauseAnims = true end
+                -- launcher: the new round's bone hidden first, its animation stopped two ticks later (a paused mesh
+                -- does not take the bone change)
+                if activeProfile ~= nil and activeProfile.launcherKey ~= nil then
+                    M.launcher.hideRound(pawn)
+                    M.launcher.pauseIn = 2
+                end
                 animJumpActive  = false
                 animJumpElapsed = 0.0
                 print("[Reload] Jump sequence complete. Anims paused.")
@@ -3457,6 +4079,11 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
         if wmNow then
             wmNow.GlobalAnimRateScale = 1.0
             print("[Reload] Weapon mesh rate restored to 1.0.")
+        end
+        if M.launcher.activeKey ~= nil then
+            M.launcher.setAnim(nil, nil, 1.0)
+            M.launcher.showRound(nil)
+            if M.launcher.magHidden then M.launcher.setMagShown(nil, true) end
         end
     end
 

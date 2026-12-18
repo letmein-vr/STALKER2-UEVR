@@ -1667,6 +1667,24 @@ function ScopeController:attach_components_to_weapon(weapon_mesh)
              end
              self.scene_capture_component = nil 
          end
+         -- The lens disc goes too (2026-12-18). A PiP scope swapped for a reflex sight left it alive: the weapon-change
+         -- teardown only destroys it when NO sight is fitted. The engine had moved it from the removed scope onto the
+         -- weapon root (same relative offset), and update_scope_state showed it there whenever the reflex sight came
+         -- near the eye - a small disc by the gun. Going back to a PiP scope is a scope change: spawn_scope finds the
+         -- disc missing and arms its creation again.
+         if self.scope_plane_component ~= nil then
+             if UEVR_UObjectHook.exists(self.scope_plane_component) then
+                 pcall(function()
+                     self.scope_plane_component:SetVisibility(false)
+                     self.scope_plane_component:SetHiddenInGame(true)
+                     self.scope_plane_component:K2_DestroyComponent(self.scope_plane_component)
+                 end)
+             end
+             self.scope_plane_component = nil
+             self.scope_material = nil
+             self.render_target = nil
+             self:invalidate_vis_cache()
+         end
          -- Return early to skip PIP attachment
          return
     end
@@ -1877,14 +1895,12 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
          end -- if weapon_mesh
     end -- heartbeat
 
-    -- Distance-based activation: Scope only renders when close to HMD
-    -- ALSO require the game's own PlayerOpticScopeComponent flag so that ADS
-    -- (which brings the weapon close to the HMD) does not accidentally trigger
-    -- the PIP cylinder — ADS does NOT set is_scope_active, looking through
-    -- the optic lens does.
+    -- Distance-based activation: Scope only renders when close to HMD (ADS is kept out by the crash guard below).
+    -- (2026-12-18) There used to be a second condition here, GameState:is_scope_active(pawn) - "the game's own
+    -- optic flag". It never was one (see gamestate.lua): constant per load, true in 255 loads of 256, and in the
+    -- remaining one no scope picture came up on any weapon until the next save load. Removed.
     local within_distance = self:IsWithinActivationDistance()
-    local game_scope_active = within_distance and GameState:is_scope_active(pawn)
-    local current_scope_state = within_distance and game_scope_active
+    local current_scope_state = within_distance
     -- the deferred spawn block only creates the scope camera while this is true (see there)
     self.scope_view_active = current_scope_state
     -- remembered for the lifecycle log: which check turned the scope off
@@ -1929,8 +1945,16 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
             self.scc_active_confirm = 0
             scc_log("destroyed: ADS crash guard (aiming flag / AimAlpha)")
         end
-        self.pipDeferFrames = 0  -- cancel any pending recreate
+        -- Cancel a pending camera RE-creation (the raise path arms a new one after ADS). But never the FIRST
+        -- creation after an equip, the one that also makes the cylinder (2026-12-18): nothing re-arms that one -
+        -- the raise path needs the cylinder for its distance check - so an ADS press inside the start-up delay (30
+        -- frames, 300 after a load = ~10 s at 30 fps) left the scope black until the weapon was changed. It stays
+        -- armed; the deferred block does not count down while the guard is on.
+        if utils.validate_object(self.scope_plane_component) then
+            self.pipDeferFrames = 0
+        end
     end
+    self:report_if_stuck()
     
     if current_scope_state then
         -- Throttle FOV update to every 3 ticks: FOV only changes during ADS transitions (slow)
@@ -2074,6 +2098,40 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
         else
             self.pipdot_applied = nil -- re-apply on the next show
         end
+    end
+end
+
+-- Stuck-scope report (2026-12-18): one log.txt line when a PiP scope has been at the eye for 3 s and there still is
+-- no scope camera, with every condition that can hold it back. Checked twice a second and only while there is no
+-- camera. A black lens used to leave no trace at all (no [ScopeSCC] line = nothing to go on).
+function ScopeController:report_if_stuck()
+    local now = os.clock()
+    if now < (self.stuck_next_check or 0) then return end
+    self.stuck_next_check = now + 0.5
+    local dist = nil
+    if not self.is_reflex_sight and Config.pipScopesEnabled ~= false and not GameState.inMenu
+       and self.scope_mesh and UEVR_UObjectHook.exists(self.scope_mesh)
+       and not utils.validate_object(self.scene_capture_component) then
+        pcall(function()
+            local head = controllers.getControllerLocation(2)
+            local loc = self.scope_mesh:K2_GetComponentLocation()
+            if head and loc then
+                local dx, dy, dz = head.X - loc.X, head.Y - loc.Y, head.Z - loc.Z
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            end
+        end)
+    end
+    if dist == nil or dist >= (Config.scopeActivationDistance or 15.0) then
+        self.stuck_since, self.stuck_logged = nil, nil
+        return
+    end
+    self.stuck_since = self.stuck_since or now
+    if not self.stuck_logged and now - self.stuck_since >= 3.0 then
+        self.stuck_logged = true
+        scc_log(string.format("no scope camera after 3 s at the eye (%.0f cm): cylinder=%s target=%s startDelay=%s warmup=%s adsGuard=%s viewActive=%s",
+            dist, tostring(utils.validate_object(self.scope_plane_component) ~= nil),
+            tostring(utils.validate_object(self.render_target) ~= nil), tostring(self.pipDeferFrames),
+            tostring(warmupSphereDone), tostring(self.adsGuardFrames), tostring(self.scope_view_active)))
     end
 end
 
@@ -2278,8 +2336,8 @@ function ScopeController:Update(engine)
         end
 
         -- Scope ADD (no scope -> scope): always refresh regardless of ADS state.
-        -- Scope SWAP (A -> B): keep is_scope_active gate to avoid re-spawning while idle.
-        local scope_changed = was_scope_swapped and (had_no_scope or GameState:is_scope_active(c_pawn))
+        -- (the old "and (had_no_scope or is_scope_active)" was always true in a working load - see gamestate.lua)
+        local scope_changed = was_scope_swapped
         if weapon_changed or scope_changed then
 
             -- Update current weapon reference
@@ -2579,12 +2637,36 @@ function ScopeController:Update(engine)
     end
 end
 
-function ScopeController:Reset()
+-- world_gone = true: the level-change caller, where the old world takes its components with it.
+-- Every other caller (script reset, "Enable PiP Scopes" switched off) destroys the lens disc and the capture here.
+-- Until 2026-12-18 Reset only dropped the references: both are components of their own actors, so they stayed in
+-- the world with nothing managing them - the disc still attached to the scope, and after the scope was taken off,
+-- to the weapon itself, where it showed as a small disc by the gun (found live: a disc created three script resets
+-- earlier, on the weapon root, no scope fitted).
+function ScopeController:Reset(world_gone)
     self:invalidate_vis_cache()
     self.sprof_name_addr = nil
     self.sprof_name = nil
     self.scope_actor = utils.destroy_actor(self.scope_actor)
     self:destroy_reticule_actor()
+    if not world_gone then
+        local plane, capture = self.scope_plane_component, self.scene_capture_component
+        if capture ~= nil and UEVR_UObjectHook.exists(capture) then
+            pcall(function()
+                capture.bCaptureEveryFrame = false
+                capture.bCaptureOnMovement = false
+                capture:K2_DestroyComponent(capture)
+            end)
+            scc_log("destroyed: reset")
+        end
+        if plane ~= nil and UEVR_UObjectHook.exists(plane) then
+            pcall(function()
+                plane:SetVisibility(false)
+                plane:SetHiddenInGame(true)
+                plane:K2_DestroyComponent(plane)
+            end)
+        end
+    end
     self.scope_plane_component = nil
     self:destroy_pip_reticule()
     self.glass_pic_dmis = nil
@@ -2649,7 +2731,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 end
                 warmupSphereActor = nil
                 scope_controller.pawnReadyAfterLoad = false
-                scope_controller:Reset()
+                scope_controller:Reset(true) -- the old world takes the components with it
             end
             -- Pawn-ready guard: once the pawn becomes valid after a level change, stamp the
             -- REAL settle time. IsLevelChanged fires at transition START (PersistentLevel swap),

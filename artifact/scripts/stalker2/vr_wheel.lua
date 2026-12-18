@@ -1,4 +1,4 @@
--- stalker2/vr_wheel.lua - VR selection wheel (phase 2: hidden vanilla wheel + data + inner ring + slot keys).
+-- stalker2/vr_wheel.lua - VR selection wheel: hidden vanilla wheel + its data + our own wheel at the hand + actions.
 --
 -- The VR wheel rides on the game's own wheel (W_ItemSelectorView_C):
 --   * the view is created on the first wheel open of a session and then persists (collapsed when closed);
@@ -8,7 +8,8 @@
 -- its slots (plus the HUD quick panel and a few pawn getters) a moment after each open.
 -- While the wheel button is held, all pad input except LB is taken away from the game (so the vanilla
 -- wheel's own stick / trigger selection never moves) and the selection stick drives our ring
--- (stalker2/vr_wheel_ui.lua). On release the hovered slot is equipped with its game key after the vanilla
+-- (stalker2/vr_wheel_ui.lua, drawn like the flat wheel since 2026-12-17; "inner" = its wedges, "outer" = its
+-- plates; fire mode / ammo type sit in the centre, on the A / B buttons). On release the hovered slot is equipped with its game key after the vanilla
 -- wheel has closed. The data log goes to data/vr_wheel_log.txt. Probe notes: memory
 -- stalker2-vr-selection-wheel; plan: %APPDATA%\UnrealVRMod\Stalker2 VR Wheel - Implementation Plan.md.
 
@@ -26,7 +27,7 @@ local STICK_HOVER = 0.5        -- selection stick deflection (0..1) that hovers 
 -- EMainHandEquipmentType -> game key (IMC_Exploration) and ring label
 local SLOT_KEYS = { [1] = "2", [2] = "3", [3] = "4", [4] = "1", [5] = "5", [6] = "6" }
 local SLOT_NAMES = { [1] = "Sidearm", [2] = "Primary", [3] = "Secondary", [4] = "Knife", [5] = "Grenade", [6] = "Bolt" }
--- per-icon size keys (Config.vrWheel.iconScale) by EMainHandEquipmentType
+-- per-icon size keys (Config.vrWheel.iconSize) by EMainHandEquipmentType
 local SLOT_SIZE_KEYS = { [1] = "sidearm", [2] = "primary", [3] = "secondary", [4] = "knife", [5] = "grenade", [6] = "bolt" }
 -- EFireType (GetEnumeratorName, 2026-12-08)
 local FIRE_NAMES = { [1] = "Single", [2] = "Burst", [3] = "Auto", [4] = "Double" }
@@ -160,6 +161,34 @@ local SIDE_SLOTS = {
     { key = "launcher",   field = "SideSlotLauncher" },
 }
 
+-- the weapon part of the view (the flat wheel's centre): calibre, fire mode, their pictures. Also read again after
+-- a fire mode / ammo change while the wheel stays open.
+local function readWeaponPart(data)
+    data.ammoTexture, data.ammoMaterial, data.fireTexture, data.fireMaterial = nil, nil, nil, nil
+    pcall(function() data.ammoIcon = readImageIcon(view.AmmoIcon) end)
+    pcall(function()
+        data.ammoTexture = readImageTexture(view.AmmoIcon)
+        data.ammoMaterial = view.AmmoIcon.ImageObj.Brush.ResourceObject
+    end)
+    pcall(function()
+        data.fireTexture = readImageTexture(view.FireTypeIcon)
+        data.fireMaterial = view.FireTypeIcon.ImageObj.Brush.ResourceObject
+    end)
+    if data.fireTexture == nil and data.fireMaterial == nil then
+        -- FireTypeIcon may be a plain Image: its brush holds the texture (or a material) directly
+        pcall(function()
+            local res = view.FireTypeIcon.Brush.ResourceObject
+            if res ~= nil and res:is_a(uevrUtils.get_class("Class /Script/Engine.Texture2D")) then
+                data.fireTexture = res
+            else
+                data.fireMaterial = res
+            end
+        end)
+    end
+    pcall(function() data.ammoText = readText(view.TextAmmoType) end)
+    pcall(function() data.fireText = readText(view.TextShutType) end)
+end
+
 local function readView()
     local data = { slots = {}, side = {} }
     for i = 0, 5 do
@@ -194,29 +223,7 @@ local function readView()
         end)
         data.side[#data.side + 1] = entry
     end
-    pcall(function() data.ammoIcon = readImageIcon(view.AmmoIcon) end)
-    -- current ammo / fire mode pictures for the weapon entries (game icon MIDs, like the slots)
-    pcall(function()
-        data.ammoTexture = readImageTexture(view.AmmoIcon)
-        data.ammoMaterial = view.AmmoIcon.ImageObj.Brush.ResourceObject
-    end)
-    pcall(function()
-        data.fireTexture = readImageTexture(view.FireTypeIcon)
-        data.fireMaterial = view.FireTypeIcon.ImageObj.Brush.ResourceObject
-    end)
-    if data.fireTexture == nil and data.fireMaterial == nil then
-        -- FireTypeIcon may be a plain Image: its brush holds the texture (or a material) directly
-        pcall(function()
-            local res = view.FireTypeIcon.Brush.ResourceObject
-            if res ~= nil and res:is_a(uevrUtils.get_class("Class /Script/Engine.Texture2D")) then
-                data.fireTexture = res
-            else
-                data.fireMaterial = res
-            end
-        end)
-    end
-    pcall(function() data.ammoText = readText(view.TextAmmoType) end)
-    pcall(function() data.fireText = readText(view.TextShutType) end)
+    readWeaponPart(data)
     pcall(function() data.guitar = isVisible(view.HintUseGuitar) end)
     -- the guitar hint's own picture (a plain Texture2D, T_guitar_Skin_1, MCP 2026-12-09)
     pcall(function() data.guitarTexture = view.HintUseGuitar.Image_263.Brush.ResourceObject end)
@@ -395,8 +402,10 @@ local function rightHanded() return Config.dominantHand ~= 0 end
 --   space while the hand moves to select (a new value per open).
 -- Needs the UEVR backend with UI_Panels (2026-12-09+); an older backend ignores the value (no ring).
 local controllers = require("libs/controllers")
-local RING_HALF = 340           -- ring half size in slate units (vr_wheel_ui RING_RADIUS 200 + hovered icon + label margin)
-local MAX_RECT_H = 0.6          -- the backend atlas is 1024 px tall: a taller rect (1600 px UI) is silently dropped
+-- The picture's rectangle must fit the backend's 2048 x 1024 px panel atlas (a bigger one is silently dropped), in
+-- pixels of the UI texture - whatever the game's resolution is (a fixed 60 % of the height was too tall at 4K).
+local ATLAS_MAX_W, ATLAS_MAX_H = 2040, 1016
+local MAX_UI_PART = 0.98
 local anchor = nil              -- { pos, right, up, rect } for movement selection and the panel string
 local latchId = 0
 
@@ -417,20 +426,28 @@ local function setPanels(value)
     pcall(function() uevr.params.vr.set_mod_value("UI_Panels", value) end)
 end
 
--- the ring's rectangle as fractions of the viewport (= the UI texture)
-local function ringRect()
-    local rect = nil
+-- the picture's rectangle as fractions of the viewport (= the UI texture), and the slate units per design unit
+-- (vr_wheel_ui.lua) that make the picture fill it
+local function wheelLayout()
+    local rect, unit = nil, nil
     pcall(function()
         local world = uevrUtils.get_world()
         local viewport = WidgetLayoutLibrary:GetViewportSize(world)
         local scale = WidgetLayoutLibrary:GetViewportScale(world)
-        if viewport == nil or scale == nil or scale <= 0 then return end
-        local w, h = viewport.X / scale, viewport.Y / scale
-        if w <= 0 or h <= 0 then return end
-        local half = math.min(RING_HALF, w * 0.5, h * MAX_RECT_H * 0.5)
-        rect = { x = (w * 0.5 - half) / w, y = (h * 0.5 - half) / h, w = 2 * half / w, h = 2 * half / h }
+        if viewport == nil or scale == nil or scale <= 0 or viewport.X <= 0 or viewport.Y <= 0 then return end
+        -- the UI texture normally has the viewport's size; go by the larger one so the atlas limit always holds
+        local w, h = viewport.X, viewport.Y
+        pcall(function()
+            w = math.max(w, uevr.params.vr.get_ui_width())
+            h = math.max(h, uevr.params.vr.get_ui_height())
+        end)
+        local px = math.min(ATLAS_MAX_W / ui.WIDTH, ATLAS_MAX_H / ui.HEIGHT,
+            w * MAX_UI_PART / ui.WIDTH, h * MAX_UI_PART / ui.HEIGHT) -- UI pixels per design unit
+        local rw, rh = px * ui.WIDTH / w, px * ui.HEIGHT / h
+        rect = { x = 0.5 - rw * 0.5, y = 0.5 - rh * 0.5, w = rw, h = rh }
+        unit = px * (viewport.Y / h) / scale
     end)
-    return rect
+    return rect, unit
 end
 
 -- Every other top-level widget is hidden while the wheel is open (2026-12-10, reported: "ring at my controller but
@@ -482,7 +499,7 @@ local function openAnchor()
     anchor = nil
     local hand = controllers.getControllerLocation(wheelHand())
     local hmdRot = controllers.getControllerRotation(2)
-    local rect = ringRect()
+    local rect = wheelLayout()
     if hand == nil or hmdRot == nil or rect == nil then
         log("no hand panel: hand / HMD / viewport unknown")
         return
@@ -509,25 +526,22 @@ local function placeRing()
         hideOtherTopLevel("while open")
     end
     local c = cfg()
-    -- separator colour from the dev-panel sliders (live)
-    local function byte(v, default)
-        v = tonumber(v) or default
-        return math.max(0, math.min(255, math.floor(v + 0.5)))
-    end
     -- per-icon sizes from the dev-panel sliders (live)
-    local scales = type(c.iconScale) == "table" and c.iconScale or {}
+    local scales = type(c.iconSize) == "table" and c.iconSize or {}
     ui.setScales(function(key)
         local v = tonumber(key and scales[key]) or 1.0
         return math.max(0.5, math.min(1.6, v))
     end)
-    ui.setSeparatorColor(string.format("#%02X%02X%02X%02X",
-        byte(c.circleR, 255), byte(c.circleG, 255), byte(c.circleB, 0), byte(c.circleA, 110)))
     local r = anchor.rect
     -- the dev-panel preview follows the hand live (latch 0); the real wheel stays where it opened
+    -- panelWidthCm is the picture's HEIGHT (the old ring was a square, so a saved size keeps the wheel as tall as
+    -- before); the wheel's centre, not the picture's middle, goes to the configured place
+    local heightCm = math.min(tonumber(c.panelWidthCm) or 35.1, 100 / (ui.WIDTH / ui.HEIGHT))
     setPanels(string.format("1;%.5f,%.5f,%.5f,%.5f,3,%d,%.1f,%.1f,%.1f,0,0,0,%.1f,1,%d",
         r.x, r.y, r.w, r.h, wheelHand(),
-        tonumber(c.panelForwardCm) or 6, tonumber(c.panelRightCm) or 0, tonumber(c.panelUpCm) or 4,
-        tonumber(c.panelWidthCm) or 35.3, anchor.live and 0 or latchId))
+        tonumber(c.panelForwardCm) or 3.4, tonumber(c.panelRightCm) or 0,
+        (tonumber(c.panelUpCm) or -5.4) - heightCm * ui.CENTRE_ABOVE_MIDDLE,
+        heightCm * ui.WIDTH / ui.HEIGHT, anchor.live and 0 or latchId))
 end
 
 -- The backend only moves a panel rectangle whose 2 px edge is free of other UI (else something else crosses it,
@@ -634,6 +648,31 @@ local function ensureGamepadDevice()
     end)
 end
 
+-- A / B while the wheel is open = fire mode / ammo type (the centre of the wheel). Taken from the pad at the very top
+-- of Entry.lua's on_xinput_get_state, before the X / B swap and before anything else of the profile sees them (with
+-- the swap on, B would otherwise reach the manual reload as X). A button pressed in the wheel stays hidden from the
+-- game until it is let go, also when the wheel closes first (else A = jump).
+local CENTRE_BUTTONS = { { bit = 0x1000, what = "fire" }, { bit = 0x2000, what = "ammo" } }
+local CENTRE_REPEAT_S = 0.25
+local centrePress = nil        -- "fire" / "ammo" waiting for the next update
+local nextCentrePressAt = 0
+function M.takeButtons(state)
+    if state == nil then return end
+    local pad = state.Gamepad
+    local wheelUp = isOpen and lbDown and ringSlots ~= nil and isEnabled()
+    for _, b in ipairs(CENTRE_BUTTONS) do
+        local down = (pad.wButtons & b.bit) ~= 0
+        if down and not b.wasDown and wheelUp then
+            b.hidden = true
+            centrePress = b.what
+        elseif not down then
+            b.hidden = false
+        end
+        b.wasDown = down
+        if b.hidden or wheelUp then pad.wButtons = pad.wButtons & ~b.bit end
+    end
+end
+
 local function hoveredEntry()
     if ringSlots == nil or hoveredRing == nil then return nil end
     local list = ringSlots[hoveredRing]
@@ -737,28 +776,31 @@ local function itemName(icon, fallback)
     return #words > 0 and table.concat(words, " ") or fallback
 end
 
-local function countText(c)
-    if c == nil or c == "" then return "" end
-    return "  x" .. c
-end
-
--- Inner ring = the six vanilla wheel slots (their order, 0 = top, clockwise).
--- Outer ring (clockwise from the top) = quickslots 1-4, flashlight, NVG, detector, binoculars, grenade launcher,
--- unarmed, guitar. action.mode: "after" = key once the vanilla wheel has closed, "hold" = key held, "inwheel" =
--- the vanilla wheel's own function (or key) while it is still open.
+-- Wedges ("inner") = the six vanilla wheel slots at the flat wheel's own angles (SlotAngle, degrees clockwise).
+-- Plates ("outer", by sizeKey) = quickslots 1-4, flashlight, NVG, detector, binoculars, grenade launcher, unarmed,
+-- guitar. Fire mode / ammo type are in the centre (centreInfo). action.mode: "after" = key once the vanilla wheel has
+-- closed, "hold" = key held, "inwheel" = the vanilla wheel's own function (or key) while it is still open.
+local SLOT_ANGLES = { [0] = 60, [1] = 0, [2] = 300, [3] = 240, [4] = 180, [5] = 120 } -- as seen live, if unreadable
 local function buildRing(d)
     local inner, outer = {}, {}
+    local equip = d.pawn and d.pawn.equip or nil
     for _, s in ipairs(d.view.slots) do
         if not s.missing then
             local enabled = s.iconVisible == true and s.blocked ~= true and SLOT_KEYS[s.type] ~= nil
-            local text = itemName(s.icon, SLOT_NAMES[s.type] or "?")
-            if s.ammo ~= nil and s.ammo ~= "" then
-                text = text .. "\n" .. s.ammo .. (s.ammoMax and s.ammoMax ~= "" and ("/" .. s.ammoMax) or "")
-            elseif s.grenades ~= nil and s.grenades ~= "" then
-                text = text .. "\nx" .. s.grenades
+            local name = itemName(s.icon, SLOT_NAMES[s.type] or "?")
+            -- only the slot's own count: the game leaves stale ammo texts in the knife / bolt slots
+            local text = ""
+            if FIREARM_EQUIP[s.type] and s.ammo ~= nil and s.ammo ~= "" then
+                text = s.ammo .. (s.ammoMax and s.ammoMax ~= "" and (" / " .. s.ammoMax) or "")
+            elseif s.type == 5 then
+                text = s.grenades or ""
             end
-            inner[#inner + 1] = { kind = "slot", type = s.type, enabled = enabled, label = text, sizeKey = SLOT_SIZE_KEYS[s.type],
-                texture = s.texture, material = s.material, action = { mode = "after", key = SLOT_KEYS[s.type] } }
+            if not enabled then text = "" end
+            inner[#inner + 1] = { kind = "slot", type = s.type, enabled = enabled, label = name, name = name, text = text,
+                sizeKey = SLOT_SIZE_KEYS[s.type], angle = (tonumber(s.angle) or SLOT_ANGLES[s.index]) % 360,
+                current = enabled and equip ~= nil and s.type == equip,
+                texture = s.iconVisible == true and s.texture or nil, material = s.iconVisible == true and s.material or nil,
+                action = { mode = "after", key = SLOT_KEYS[s.type] } }
         end
     end
     local quick = d.quick or {}
@@ -770,7 +812,8 @@ local function buildRing(d)
         local q = quick[i] or { missing = true }
         local enabled = not q.missing and q.iconVisible == true and q.texture ~= nil and q.count ~= nil
             and q.count ~= "" and q.count ~= "0"
-        outer[#outer + 1] = { kind = "quick", enabled = enabled, label = "Quickslot " .. i .. countText(q.count), sizeKey = "quick" .. i,
+        outer[#outer + 1] = { kind = "quick", enabled = enabled, label = "Quickslot " .. i, name = "Quickslot " .. i,
+            text = enabled and q.count or "", sizeKey = "quick" .. i,
             texture = q.texture, material = q.material, action = QUICK_ACTIONS[i] }
     end
     local side = {}
@@ -786,33 +829,41 @@ local function buildRing(d)
     -- SideSlot bIsAvailable is NOT item ownership: it read false for NVG / binoculars / launcher while the player had
     -- all three equipped (2026-12-09; true for unarmed / flashlight / detector). So every side entry stays
     -- selectable and the game's own function / key decides (nothing happens when the item is really missing).
+    local active = { flashlight = d.pawn and d.pawn.flashlight == true, binoculars = equip == 7, unarmed = equip == 0 }
     for _, s in ipairs(SIDE) do
         local v = side[s.key] or { missing = true }
-        outer[#outer + 1] = { kind = "side", enabled = not v.missing, label = s.label, sizeKey = s.key,
+        outer[#outer + 1] = { kind = "side", enabled = not v.missing, label = s.label, name = s.label, sizeKey = s.key,
+            active = active[s.key] == true,
             texture = v.texture, material = v.material, action = s.action }
     end
     outer[#outer + 1] = { kind = "guitar", enabled = d.view.guitar == true and d.view.guitarTexture ~= nil,
-        label = "Guitar", sizeKey = "guitar", texture = d.view.guitarTexture, action = { mode = "inwheel", key = "G" } }
-
-    -- Weapon in the hands: fire mode / ammo type, one step each per pick (the vanilla wheel's own
-    -- ChangeFireType / ChangeAmmoType while it is open). An ammo change reloads by itself, past manual reload.
-    local equip = d.pawn and d.pawn.equip or nil
-    local gun = equip == 1 or equip == 2 or equip == 3
-    local fireText = d.view.fireText or ""
-    local nextFire = FIRE_NAMES[d.pawn and d.pawn.nextFire or -1]
-    -- one-mode weapons: the next mode is the current one ("Single fire > Single", 2026-12-09) - show it once
-    if nextFire ~= nil and string.find(string.lower(fireText), string.lower(nextFire), 1, true) ~= nil then
-        nextFire = nil
-    end
-    outer[#outer + 1] = { kind = "fire", enabled = gun and fireText ~= "", sizeKey = "fire",
-        label = "Fire mode\n" .. fireText .. (nextFire and ("  >  " .. nextFire) or ""),
-        texture = d.view.fireTexture, material = d.view.fireMaterial,
-        action = { mode = "inwheel", fn = "ChangeFireType" } }
-    local ammoText = d.view.ammoText or ""
-    outer[#outer + 1] = { kind = "ammo", enabled = gun and ammoText ~= "" and d.view.ammoTexture ~= nil, sizeKey = "ammo",
-        label = "Ammo type\n" .. ammoText .. "  >  next", texture = d.view.ammoTexture, material = d.view.ammoMaterial,
-        action = { mode = "inwheel", fn = "ChangeAmmoType", nativeReload = true } }
+        label = "Guitar", name = "Guitar", sizeKey = "guitar", texture = d.view.guitarTexture, action = { mode = "inwheel", key = "G" } }
+    for _, e in ipairs(outer) do e.angle = ui.plateAngle(e.sizeKey) end
     return { inner = inner, outer = outer }
+end
+
+-- The centre of the wheel: the weapon in the hands. One step per button press, with the vanilla wheel's own
+-- ChangeFireType / ChangeAmmoType. An ammo change reloads by itself, past the manual reload (chosen 2026-12-08).
+local CENTRE_ACTIONS = {
+    fire = { label = "Fire mode", action = { mode = "inwheel", fn = "ChangeFireType" } },
+    ammo = { label = "Ammo type", action = { mode = "inwheel", fn = "ChangeAmmoType", nativeReload = true } },
+}
+local function centreInfo(d)
+    local equip = d.pawn and d.pawn.equip or nil
+    local name = ""
+    for _, s in ipairs(d.view.slots) do
+        if s.type == equip and s.iconVisible == true then name = itemName(s.icon, SLOT_NAMES[s.type] or "") end
+    end
+    return { gun = FIREARM_EQUIP[equip] == true, name = name, calibre = d.view.ammoText, fire = d.view.fireText,
+        fireIcon = { texture = d.view.fireTexture, material = d.view.fireMaterial },
+        ammoIcon = { texture = d.view.ammoTexture, material = d.view.ammoMaterial } }
+end
+
+local function showWheel(d)
+    ringSlots = buildRing(d)
+    hoveredRing, hoveredIndex = nil, nil
+    local _, unit = wheelLayout()
+    return ui.show(ringSlots.inner, ringSlots.outer, centreInfo(d), unit)
 end
 
 -- The selection stick, read from the VR controller itself. NOT from the XInput state: by the time it
@@ -828,13 +879,29 @@ local function readStick()
     stickX, stickY = axis.x or axis.X or 0, axis.y or axis.Y or 0
 end
 
+-- The entry nearest to the direction x, y. A plate needs the hand to point at it (within PLATE_TOLERANCE); between
+-- the plates, e.g. straight up, a far movement still means the wedge.
+local PLATE_TOLERANCE = 24
+local function nearestEntry(ring, angle, tolerance)
+    local best, bestOff = nil, tolerance
+    for i, e in ipairs(ringSlots[ring] or {}) do
+        if e.angle ~= nil then
+            local off = math.abs((angle - e.angle + 180) % 360 - 180)
+            if off <= bestOff then best, bestOff = i, off end
+        end
+    end
+    return best
+end
+
 local function hoverDirection(ring, x, y, hapticHand)
-    local list = ringSlots[ring]
-    local n = list and #list or 0
-    if n == 0 then return end
     local angle = math.deg(math.atan(x, y)) % 360 -- 0 = up, clockwise
-    local index = math.floor((angle + 180 / n) / (360 / n)) % n + 1
-    if not list[index].enabled then return end
+    local index = nil
+    if ring == "outer" then index = nearestEntry("outer", angle, PLATE_TOLERANCE) end
+    if index == nil then
+        ring = "inner"
+        index = nearestEntry("inner", angle, 180)
+    end
+    if index == nil or not ringSlots[ring][index].enabled then return end
     if ring == hoveredRing and index == hoveredIndex then return end
     hoveredRing, hoveredIndex = ring, index
     ui.setHovered(ring, index)
@@ -842,7 +909,7 @@ local function hoverDirection(ring, x, y, hapticHand)
 end
 
 -- Hover: the wheel hand's movement since the open, in the view plane at open time. From Config.vrWheel.moveCm
--- (default 2 cm) it picks from the inner ring, from outerCm (default 7 cm) from the outer ring. The selection
+-- on it picks a wedge, from outerCm on a plate (if the hand points at one). The selection
 -- stick also works: part way = inner ring, fully out = outer ring. The hover sticks once set.
 local function updateHover()
     if ringSlots == nil then return end
@@ -885,12 +952,16 @@ local function performAfterClose(entry)
     end
 end
 
+local NATIVE_RELOAD_S = 6
+local ammoReloadPending = false -- an ammo change was made in this opening and its reload has not started yet
+
 -- an "inwheel" choice: the vanilla wheel's own function (or key) while LB is still held for it
 local function performInWheel(entry)
     local action = entry.action
     if action.nativeReload then
         -- the ammo change starts the game's reload: let it play natively (chosen 2026-12-08)
-        pcall(function() require("stalker2.ptm_manual_reload").allowNextNativeReload(6) end)
+        pcall(function() require("stalker2.ptm_manual_reload").allowNextNativeReload(NATIVE_RELOAD_S) end)
+        ammoReloadPending = true
     end
     if action.fn ~= nil then
         local ok, err = pcall(function() view[action.fn](view) end)
@@ -901,8 +972,42 @@ local function performInWheel(entry)
     end
 end
 
+-- fire mode / ammo type: runs at once, the wheel stays open and its centre is read again a moment later
+local centreReadAt = {}        -- os.clock() times at which to read the centre again
+local function updateCentre(now)
+    local what = centrePress
+    centrePress = nil
+    if what ~= nil and now >= nextCentrePressAt and lastData ~= nil and FIREARM_EQUIP[lastData.pawn.equip] then
+        nextCentrePressAt = now + CENTRE_REPEAT_S
+        pcall(performInWheel, CENTRE_ACTIONS[what])
+        holdLbUntil = math.max(holdLbUntil, now + IN_WHEEL_HOLD_S) -- the game's wheel must outlive its action
+        centreReadAt = { now + 0.05, now + 0.3 } -- the game may swap its text / icon during a short animation
+        haptics.pulse(rightHanded() and 1 or 0, 0.0, 0.03, 0.5)
+        -- pressing moves the hand: drop what was hovered and start measuring from here, so that letting go of the
+        -- wheel button now does not also equip something
+        hoveredRing, hoveredIndex = nil, nil
+        ui.setHovered(nil, nil)
+        local hand = anchor ~= nil and controllers.getControllerLocation(wheelHand()) or nil
+        if hand ~= nil then anchor.pos = uevrUtils.vector(hand.X, hand.Y, hand.Z) end
+    end
+    if centreReadAt[1] ~= nil and now >= centreReadAt[1] then
+        table.remove(centreReadAt, 1)
+        readWeaponPart(lastData.view)
+        log("centre: " .. fmt(lastData.view.ammoText) .. " / " .. fmt(lastData.view.fireText) .. " / " .. fmt(lastData.view.ammoIcon))
+        ui.setCentre(centreInfo(lastData))
+    end
+    -- the reload of an ammo change may only start once the wheel is shut: keep its permission alive until then
+    if ammoReloadPending then
+        pcall(function()
+            local reload = require("stalker2.ptm_manual_reload")
+            if reload.nativeReloadAllowed() then reload.allowNextNativeReload(NATIVE_RELOAD_S) else ammoReloadPending = false end
+        end)
+    end
+end
+
 local function closeRing()
     ringSlots = nil
+    centrePress, centreReadAt, ammoReloadPending = nil, {}, false
     hoveredRing, hoveredIndex = nil, nil
     ui.hide()
     closeAnchor()
@@ -922,8 +1027,7 @@ local function updatePreview()
         -- a pause takes the ring widget away (vr_wheel_ui): rebuild the preview afterwards
         if previewShown and not ui.isShown() then previewShown = false end
         if not previewShown then
-            ringSlots = buildRing(lastData)
-            local ok, shown = pcall(ui.show, ringSlots.inner, ringSlots.outer)
+            local ok, shown = pcall(showWheel, lastData)
             if ok and shown then
                 pcall(openAnchor)
                 if anchor ~= nil then anchor.live = true end
@@ -1026,9 +1130,7 @@ function M.update()
         lastData = d
         if logEnabled() then logData(d) end
         if isEnabled() and lbDown then
-            ringSlots = buildRing(d)
-            hoveredRing, hoveredIndex = nil, nil
-            local ok, shown = pcall(ui.show, ringSlots.inner, ringSlots.outer)
+            local ok, shown = pcall(showWheel, d)
             if not ok or not shown then log("ring show failed: " .. tostring(shown)) end
             local okA, errA = pcall(openAnchor)
             if not okA then log("hand panel failed: " .. tostring(errA)) end
@@ -1039,6 +1141,7 @@ function M.update()
     if isOpen and ringSlots ~= nil then
         pcall(placeRing)
         if lbDown then
+            pcall(updateCentre, now)
             updateHover()
         elseif choice == nil then
             -- button released: remember the hovered entry, run it once the vanilla wheel has closed

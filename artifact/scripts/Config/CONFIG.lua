@@ -256,18 +256,14 @@ Config = {
         panelForwardCm = 3.375,
         panelRightCm = 0.0,
         panelUpCm = -5.406,
-        panelWidthCm = 35.084,
-        -- separator circles between / around the rings, 0..255 each
-        circleR = 255,
-        circleG = 255,
-        circleB = 0,
-        circleA = 110,
-        -- per-icon size multipliers (dev panel sliders, 0.5..1.6)
-        iconScale = {
-            sidearm = 1.426, primary = 1.6, secondary = 1.6, knife = 1.017, grenade = 0.665, bolt = 0.67,
+        panelWidthCm = 35.084,    -- size of the wheel: the HEIGHT of the whole picture (it is 1.31 x as wide)
+        -- per-icon size multipliers for the flat-style wheel of 2026-12-17 (dev panel sliders, 0.5..1.6). The old
+        -- ring's "iconScale" values do not fit its sections and are no longer read.
+        iconSize = {
+            sidearm = 1.0, primary = 1.0, secondary = 1.0, knife = 1.0, grenade = 1.0, bolt = 1.0,
             quick1 = 1.0, quick2 = 1.0, quick3 = 1.0, quick4 = 1.0,
             flashlight = 1.0, nvg = 1.0, detector = 1.0, binoculars = 1.0, launcher = 1.0, unarmed = 1.0,
-            guitar = 1.0, fire = 0.565, ammo = 1.6,
+            guitar = 1.0,
         },
     },
 
