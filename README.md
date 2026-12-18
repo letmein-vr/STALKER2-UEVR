@@ -4,8 +4,6 @@
 
 S.T.A.L.K.E.R. 2: Heart of Chornobyl
 
-Current version: **3.1** ([releases](https://github.com/letmein-vr/STALKER2-UEVR/releases/latest))
-
 Custom UEVR build from releases page required (`UEVR.zip`)!
 
 Inject at the Main Menu, after shader compilation has finished.
