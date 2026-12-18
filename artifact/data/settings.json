@@ -6020,7 +6020,7 @@
     "volumetricFog": false,
     "vrShadowsEnabled": false,
     "vrWheel": {
-        "debugLog": true,
+        "debugLog": false,
         "enabled": true,
         "hand": "left",
         "iconSize": {
