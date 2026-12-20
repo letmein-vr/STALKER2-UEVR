@@ -279,4 +279,11 @@ uevrUtils.registerPreLevelChangeCallback(function(level)
 	entries = {}
 end)
 
+
+-- where the held pickup item is DRAWN this frame (on the left IK hand), or nil: physical_pickup.lua drops it from
+-- here in IK mode (its own controller-based pose is the true pose, which the trailing IK hand does not show)
+function M.getPickupRenderedPose()
+	local e = entries.pickup
+	return e ~= nil and e.rendered or nil
+end
 return M

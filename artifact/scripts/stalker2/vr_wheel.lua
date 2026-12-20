@@ -652,7 +652,13 @@ end
 -- of Entry.lua's on_xinput_get_state, before the X / B swap and before anything else of the profile sees them (with
 -- the swap on, B would otherwise reach the manual reload as X). A button pressed in the wheel stays hidden from the
 -- game until it is let go, also when the wheel closes first (else A = jump).
-local CENTRE_BUTTONS = { { bit = 0x1000, what = "fire" }, { bit = 0x2000, what = "ammo" } }
+-- The ammo / grenade-type button is the one that reaches the game as pad X after Entry.lua's X <-> B swap - the flat
+-- wheel's own ChangeAmmoType button (IMC_ItemSelector: Gamepad_FaceButton_Left). Raw (before the swap) that is
+-- 0x2000 with "Swap X and B" on and 0x4000 with it off; the physical button is X / B. Shown on the wheel by
+-- M.ammoButton() (2026-12-20: the hint used to show B while X did it, swap on).
+local CENTRE_BUTTONS = { { bit = 0x1000, what = "fire" }, { bit = 0x2000, what = "ammo", swapped = true } }
+local function ammoBit() return Config.swapXandB and 0x2000 or 0x4000 end
+function M.ammoButton() return Config.swapXandB and "X" or "B" end
 local CENTRE_REPEAT_S = 0.25
 local centrePress = nil        -- "fire" / "ammo" waiting for the next update
 local nextCentrePressAt = 0
@@ -661,6 +667,10 @@ function M.takeButtons(state)
     local pad = state.Gamepad
     local wheelUp = isOpen and lbDown and ringSlots ~= nil and isEnabled()
     for _, b in ipairs(CENTRE_BUTTONS) do
+        if b.swapped then
+            local bit = ammoBit()
+            if bit ~= b.bit then b.bit, b.wasDown, b.hidden = bit, false, false end -- option changed
+        end
         local down = (pad.wButtons & b.bit) ~= 0
         if down and not b.wasDown and wheelUp then
             b.hidden = true
@@ -796,7 +806,7 @@ local function buildRing(d)
                 text = s.grenades or ""
             end
             if not enabled then text = "" end
-            inner[#inner + 1] = { kind = "slot", type = s.type, enabled = enabled, label = name, name = name, text = text,
+            inner[#inner + 1] = { kind = "slot", type = s.type, slotIndex = s.index, enabled = enabled, label = name, name = name, text = text,
                 sizeKey = SLOT_SIZE_KEYS[s.type], angle = (tonumber(s.angle) or SLOT_ANGLES[s.index]) % 360,
                 current = enabled and equip ~= nil and s.type == equip,
                 texture = s.iconVisible == true and s.texture or nil, material = s.iconVisible == true and s.material or nil,
@@ -855,6 +865,7 @@ local function centreInfo(d)
         if s.type == equip and s.iconVisible == true then name = itemName(s.icon, SLOT_NAMES[s.type] or "") end
     end
     return { gun = FIREARM_EQUIP[equip] == true, name = name, calibre = d.view.ammoText, fire = d.view.fireText,
+        ammoButton = M.ammoButton(), -- X or B, after the X <-> B swap option
         fireIcon = { texture = d.view.fireTexture, material = d.view.fireMaterial },
         ammoIcon = { texture = d.view.ammoTexture, material = d.view.ammoMaterial } }
 end
@@ -972,12 +983,80 @@ local function performInWheel(entry)
     end
 end
 
+-- Grenade type: the flat wheel swaps it with pad X (= IA_UI_ItemSelector_ChangeAmmoType, the same action as our B)
+-- while the grenade slot is HOVERED - ChangeAmmoType acts on the view's HoveredSlot (MCP 2026-12-20: IMC_ItemSelector
+-- maps Gamepad_FaceButton_Left / N to ChangeAmmoType; HoveredSlot = W_ItemSelectorSlot3, IsGrenadeSlot true, after a
+-- flat swap). The VR wheel withholds the stick, so the game's hover never gets there: B on the hovered grenade wedge
+-- sets HoveredSlot to the grenade slot itself, calls ChangeAmmoType, and puts the old hover back once the swap has
+-- been read (so a later B on the centre is the weapon's ammo again). The hover stays on the wedge for more presses.
+local grenadeReadAt = {}       -- os.clock() times at which to read the grenade wedge again
+local grenadeEntryIndex = nil  -- index of the swapped wedge in ringSlots.inner
+local savedHover = nil         -- { slot = previous HoveredSlot } while ours is set
+
+local function restoreHover()
+    if savedHover == nil then return end
+    local prev = savedHover.slot
+    savedHover = nil
+    pcall(function() if view ~= nil then view.HoveredSlot = prev end end)
+end
+
+local function hoveredGrenadeWedge()
+    if hoveredRing ~= "inner" then return nil end
+    local e = hoveredEntry()
+    if e ~= nil and e.kind == "slot" and e.type == 5 and e.enabled and e.slotIndex ~= nil then return e, hoveredIndex end
+    return nil
+end
+
+local function swapGrenade(e, index, now)
+    local slot = view["W_ItemSelectorSlot" .. e.slotIndex]
+    if slot == nil then log("grenade type: no slot " .. tostring(e.slotIndex)) return end
+    if savedHover == nil then savedHover = { slot = view.HoveredSlot } end
+    view.HoveredSlot = slot
+    local ok, err = pcall(function() view:ChangeAmmoType() end)
+    log("grenade type: ChangeAmmoType" .. (ok and "" or (" FAILED " .. tostring(err))))
+    grenadeEntryIndex = index
+    grenadeReadAt = { now + 0.05, now + 0.35 }
+end
+
+local function readGrenadeWedge(last)
+    local e = ringSlots ~= nil and grenadeEntryIndex ~= nil and ringSlots.inner[grenadeEntryIndex] or nil
+    if e == nil then return end
+    pcall(function()
+        local slot = view["W_ItemSelectorSlot" .. e.slotIndex]
+        e.texture = readImageTexture(slot.WeaponIcon)
+        pcall(function() e.material = slot.WeaponIcon.ImageObj.Brush.ResourceObject end)
+        e.name = itemName(textureName(e.texture), SLOT_NAMES[5])
+        e.label = e.name
+        e.text = readText(slot.GrenadeText) or ""
+    end)
+    ui.refreshInner(grenadeEntryIndex)
+    if last then
+        log("grenade type now: " .. fmt(e.name) .. " " .. fmt(e.text))
+        restoreHover()
+    end
+end
+
 -- fire mode / ammo type: runs at once, the wheel stays open and its centre is read again a moment later
 local centreReadAt = {}        -- os.clock() times at which to read the centre again
 local function updateCentre(now)
     local what = centrePress
     centrePress = nil
+    if what == "ammo" and now >= nextCentrePressAt and view ~= nil then
+        local ge, gi = hoveredGrenadeWedge()
+        if ge ~= nil then
+            nextCentrePressAt = now + CENTRE_REPEAT_S
+            pcall(swapGrenade, ge, gi, now)
+            holdLbUntil = math.max(holdLbUntil, now + IN_WHEEL_HOLD_S)
+            haptics.pulse(rightHanded() and 1 or 0, 0.0, 0.03, 0.5)
+            what = nil -- handled: the hover stays on the grenade wedge for the next press
+        end
+    end
+    if grenadeReadAt[1] ~= nil and now >= grenadeReadAt[1] then
+        table.remove(grenadeReadAt, 1)
+        readGrenadeWedge(grenadeReadAt[1] == nil)
+    end
     if what ~= nil and now >= nextCentrePressAt and lastData ~= nil and FIREARM_EQUIP[lastData.pawn.equip] then
+        restoreHover() -- the weapon's ammo, not the grenade's
         nextCentrePressAt = now + CENTRE_REPEAT_S
         pcall(performInWheel, CENTRE_ACTIONS[what])
         holdLbUntil = math.max(holdLbUntil, now + IN_WHEEL_HOLD_S) -- the game's wheel must outlive its action
@@ -1006,7 +1085,9 @@ local function updateCentre(now)
 end
 
 local function closeRing()
+    restoreHover()
     ringSlots = nil
+    grenadeReadAt, grenadeEntryIndex = {}, nil
     centrePress, centreReadAt, ammoReloadPending = nil, {}, false
     hoveredRing, hoveredIndex = nil, nil
     ui.hide()

@@ -69,7 +69,9 @@ Perform actions by physically reaching to different parts of your body and squee
 ### VR Selection Wheel
 * **Hold the Left Trigger** and the game's weapon wheel opens as a ring at your hand, drawn like the game's own wheel with a section per item that lights up when you point at it. The game slows down while it is open, as usual.
 * **Move your hand a little for a weapon** (inner ring), **or further for the outer ring:** quickslots, detector, flashlight, NVG, binoculars, launcher, unarmed and the guitar. **Let go to use it.** Pushing the **Right Thumbstick** also selects: part way = inner ring, all the way = outer ring.
-* **Fire mode and ammo type in the centre:** while the wheel is open, press **A** to change the fire mode and **B** to change the ammo type of the weapon in your hands.
+* **Fire mode and ammo type in the centre:** while the wheel is open, press **A** to change the fire mode and **X** to change the ammo type of the weapon in your hands.
+* **Grenade type:** point at the grenade and press **X** to switch between your grenade types, as in the flat wheel. The wheel shows the button while you point at the grenade.
+* With **Swap X and B** turned off in the options menu, use **B** instead of **X** for both.
 * **Options:** Stalker 2 VR Config > **VR Selection Wheel** (on by default): open at the left or right hand, wheel size, hand movement for each ring, circle colour and opacity. Untick it for the game's own flat wheel. Needs the UEVR build from the release.
 
 ### Weapon Handling & Combat
@@ -94,8 +96,8 @@ Enabled by default. Turn **Manual Reload** off in the options menu to use the ga
 * **Rhino Revolver:** Insert the speedloader, then flick your right hand to close the cylinder.
 
 ### Items & Binoculars
-* **Physical Item Pickup:** Put your left hand on an item in the world and hold **Left Grip** to pick it up; let go to drop it. Release it over your left shoulder to put it in your inventory (can be turned off in Gestures Toggles).
-* **Binoculars:** Both lenses show a magnified view; raise them to your eyes to look through. Click the **Right Thumbstick** to cycle zoom.
+* **Physical Item Pickup:** Put your left hand on an item in the world and hold **Left Grip** to pick it up; let go to drop it. Dropped items fall and bounce with the speed of your hand, so you can also toss them. Release it over your left shoulder to put it in your inventory (can be turned off in Gestures Toggles).
+* **Binoculars:** Both lenses show a magnified view; raise them to your eyes to look through. Click the **Right Thumbstick** to cycle zoom. Your right hand holds them where the game does, with the game's own finger pose.
 
 ### Scopes
 * **PiP Scopes:** Picture-in-picture scope lenses; can be turned off in the options menu. The scope picture follows the game's own exposure, so it matches the light around you.

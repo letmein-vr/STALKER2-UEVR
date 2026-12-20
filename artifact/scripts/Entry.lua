@@ -61,6 +61,24 @@ if not binocularsOk then
         drawUI = function() imgui.text("binoculars failed to load: " .. loadError) end,
     }
 end
+-- The game's own right-hand finger pose while the binoculars are held (stalker2/game_fingers.lua, 2026-12-20)
+local binocularFingers = nil
+local gameFingers = nil
+do
+    local okGF, gf = pcall(require, "stalker2.game_fingers")
+    if okGF then gameFingers = gf; binocularFingers = gf.new(Handed.Right, "jnt_r_hand", "binoculars")
+    else print("[GameFingers] failed to load: " .. tostring(gf)) end
+end
+
+-- Where the dominant hand goes on the held item: the weapon profile's socket + offsets, except on the binoculars
+-- (right-handed), where the hand sits exactly on the game's own grip, the rig's jnt_r_hand (2026-12-20).
+local function dominantHandAttach(mesh, weaponName)
+    if gameFingers ~= nil and Config.dominantHand == Handed.Right and binoculars.isBinocularsName(weaponName) then
+        local socket, rot, loc = gameFingers.gripAttach(Handed.Right, "jnt_r_hand", mesh)
+        if socket ~= nil then return socket, rot, loc end
+    end
+    return Config.weaponSocketName, Config.weaponHandRotation, Config.weaponHandLocation
+end
 local bodyZonesStanding = require("gestures.bodyzone")       -- for PTM hip-zone check
 local bodyZonesSitting   = require("gestures.bodyzonesitting") -- for PTM hip-zone check (sit mode)
 require("player_collision")
@@ -1178,6 +1196,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             pcall(vrWheel.onLevelChange) -- and the vanilla wheel / quick panel widgets
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
             pcall(binoculars.onLevelChange) -- same: old-world lens discs/capture are gone with the pawn
+            if binocularFingers then pcall(binocularFingers.onLevelChange) end
             pcall(ptmReload.onLevelChange) -- and the reload montage / proxy mesh caches (/Game assets, freed on loads)
             pcall(gameLeftGrip.onLevelChange) -- old-world hand / rig components: forget, never touch
             pcall(manualPump.onLevelChange)   -- same for the shotgun pump parts
@@ -1652,7 +1671,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     -- grenade type mid-throw): physical_throw.lua puts it on this item once it is ready, so the
                     -- hand does not ride this item's equip animation.
                     if not (_G.physicalThrowHandFreed and _G.physicalThrowHandFreed()) then
-                        hands.attachHandToMesh(Config.dominantHand, currentWeaponMesh, Config.weaponSocketName, Config.weaponHandRotation, Config.weaponHandLocation)
+                        local aSocket, aRot, aLoc = dominantHandAttach(currentWeaponMesh, currentWeaponName)
+                        hands.attachHandToMesh(Config.dominantHand, currentWeaponMesh, aSocket, aRot, aLoc)
                     end
 
                     -- EXPERIMENT (2026-09-04, user-requested, confirmed working): force
@@ -1770,6 +1790,12 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             -- VR binoculars: tracks equip/unequip by weapon NAME (the WeaponInHandsMesh component is
             -- recycled across weapons), defers GPU creation, and gates the capture by HMD distance.
             pcall(binoculars.update, gameState._frameWeapon, currentWeaponName, gameState.inMenu)
+            -- right hand on the binoculars: the game's own finger pose, copied live from the game arms (right-handed
+            -- only: the game always holds them in its right hand, a left-handed VR hand would need it mirrored)
+            if binocularFingers then
+                pcall(binocularFingers.setActive, Config.dominantHand == Handed.Right and not gameState.inMenu
+                    and binoculars.isBinocularsName(currentWeaponName))
+            end
 
             if not gameState.isInventoryPDA and not gameState.inMenu then
                 currentPreset:Update(EMPTY_CONTEXT)
@@ -1917,7 +1943,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                             -- Re-attach Dominant Hand to Weapon if equipped
                             local currentWeaponMesh = gameState:GetEquippedWeapon()
                             if currentWeaponMesh then
-                                hands.attachHandToMesh(Config.dominantHand, currentWeaponMesh, Config.weaponSocketName, Config.weaponHandRotation, Config.weaponHandLocation)
+                                local aSocket, aRot, aLoc = dominantHandAttach(currentWeaponMesh, currentWeaponName)
+                                hands.attachHandToMesh(Config.dominantHand, currentWeaponMesh, aSocket, aRot, aLoc)
                                 -- Force 'Holding' state first as a generic baseline (fixes open hand after climbing).
                                 -- This must come BEFORE registerGrippedAttachment: the grip animation
                                 -- callback (Entry.lua) will overwrite this with the specific ID string

@@ -316,6 +316,12 @@ local function registerFOVFix(profile)
 end
 
 function M.updateAnimationState(hand)
+	-- The poses below go through the animation system, not setHandPose, so setHandPose's same-pose throttle
+	-- would still think its last pose is on the hand: a held item's grip re-applied in the same tick (Entry.lua's
+	-- knife / grenade / bolt pose, after the deferred grip unregister fires this with the open pose) was skipped for
+	-- up to SAME_POSE_REAPPLY_INTERVAL and the open hand showed for that long (measured 2026-12-20: equip -> pose,
+	-- next tick gripAnim false -> open pose, every knife / grenade / bolt equip).
+	M.invalidatePoseCache(hand)
 	if ikDelegate then return ikDelegate.updateAnimationState(hand) end
 	if M.exists() then
 		local attachment = holdingAttachment[hand]

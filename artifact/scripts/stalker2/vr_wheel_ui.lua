@@ -279,7 +279,25 @@ local function buildPlates()
     end
 end
 
+-- button pictures from the tutorial art, one per button name, loaded once per host
+local buttonTextures = {}
+local function buttonTexture(name)
+    if buttonTextures[name] == nil then buttonTextures[name] = widgetModule.loadTexture("btn_" .. name .. ".png", "tutorial/buttons/") end
+    return buttonTextures[name]
+end
+
+-- the ammo / grenade-type button follows the X <-> B swap option (centreInfo.ammoButton from vr_wheel.lua)
+local function setAmmoButton(part)
+    local tex = buttonTexture(centreInfo.ammoButton == "X" and "X" or "B")
+    if tex ~= nil and part.texture ~= tex then
+        local size = part.drawSize
+        part:setTextureObject(tex)
+        if size ~= nil then part:setSize(size) end
+    end
+end
+
 local function buildCentre()
+    buttonTextures = {} -- a new host: import the pictures again
     centre = {}
     centre.bg = addImage(gameAsset(TEX_CENTRE), 0, 0, CENTRE_SIZE, CENTRE_SIZE, Z_ARC)
     centre.name = addText(0, -74, NAME_SIZE, COLOR_TEXT)
@@ -290,10 +308,14 @@ local function buildCentre()
         addImage(circle, -47, 18, 54, 54, Z_ARC + 1),
         addImage(circle, 47, 18, 54, 54, Z_ARC + 1),
         addImage(widgetModule.loadTexture("btn_A.png", "tutorial/buttons/"), -47, 68, 30, 30, Z_ICON),
-        addImage(widgetModule.loadTexture("btn_B.png", "tutorial/buttons/"), 47, 68, 30, 30, Z_ICON),
+        addImage(buttonTexture("B"), 47, 68, 30, 30, Z_ICON), -- the ammo button: X / B (applyCentreMode)
     }
     centre.fireIcon = addImage(nil, -47, 18, 32, 32, Z_ICON)
     centre.ammoIcon = addImage(nil, 47, 18, 48, 48, Z_ICON)
+    -- shown instead of the gun's fire / ammo while the grenade wedge is hovered: B swaps the grenade type
+    centre.grenadeBtn = addImage(buttonTexture("B"), 0, 40, 36, 36, Z_ICON)
+    centre.grenadeText = addText(0, 4, 15, COLOR_TEXT, "Medium")
+    centre.grenadeBtn:setVisible(false)
 end
 
 local function ensureWidget(newUnit)
@@ -355,9 +377,31 @@ local function setName(text)
     centre.name:setText(text)
 end
 
+-- the centre's lower half: the gun's fire mode / ammo type (A / B), or "B: change type" on the hovered grenade wedge
+local centreMode = nil -- last applied lower half ("grenade" / "gun" / "none"); nil = apply again
+local function applyCentreMode()
+    if centre == nil or centre.grenadeBtn == nil then return end
+    local e = hoveredRing == "inner" and entries.inner[hoveredIndex] or nil
+    local grenade = e ~= nil and e.type == 5 and e.enabled == true
+    local gun = not grenade and centreInfo.gun == true
+    local mode = grenade and "grenade" or (gun and "gun" or "none")
+    if mode == centreMode then return end
+    centreMode = mode
+    setText(centre.calibre, gun and centreInfo.calibre or "")
+    setText(centre.fire, gun and string.upper(centreInfo.fire or "") or "")
+    setIcon(centre.fireIcon, gun and centreInfo.fireIcon or nil, { 30, 34 })
+    setIcon(centre.ammoIcon, gun and centreInfo.ammoIcon or nil, { 50, 40 })
+    setAmmoButton(centre.gunOnly[4])
+    setAmmoButton(centre.grenadeBtn)
+    for _, part in ipairs(centre.gunOnly) do part:setVisible(gun and part.texture ~= nil) end
+    centre.grenadeBtn:setVisible(grenade and centre.grenadeBtn.texture ~= nil)
+    setText(centre.grenadeText, grenade and "CHANGE TYPE" or "")
+end
+
 local function showName()
     local e = hoveredRing ~= nil and entries[hoveredRing][hoveredIndex] or nil
     setName(e ~= nil and e.name or centreInfo.name)
+    applyCentreMode()
 end
 
 -- Public -----------------------------------------------------------------------------------
@@ -371,14 +415,9 @@ end
 -- the centre disc: { gun = bool, name, calibre, fire = texts, fireIcon / ammoIcon = { texture, material } }
 function M.setCentre(info)
     centreInfo = info or {}
+    centreMode = nil -- new data (incl. the ammo button X / B): redraw the lower half
     if centre == nil then return end
-    local gun = centreInfo.gun == true
-    setText(centre.calibre, gun and centreInfo.calibre or "")
-    setText(centre.fire, gun and string.upper(centreInfo.fire or "") or "")
-    for _, part in ipairs(centre.gunOnly) do part:setVisible(gun and part.texture ~= nil) end
-    setIcon(centre.fireIcon, gun and centreInfo.fireIcon or nil, { 30, 34 })
-    setIcon(centre.ammoIcon, gun and centreInfo.ammoIcon or nil, { 50, 40 })
-    showName()
+    showName() -- name + the lower half (gun controls, or the grenade hint while that wedge is hovered)
 end
 
 -- inner: { { angle, type, texture, material, name, text (ammo), enabled, current, sizeKey }, ... }
@@ -406,6 +445,16 @@ function M.show(inner, outer, centreData, slateUnit)
     pcall(function() host:SetVisibility(VIS_VISIBLE_NO_HIT) end)
     shown = true
     return true
+end
+
+-- one inner entry changed in place (e.g. the grenade type swapped with B): its icon, count and name again
+function M.refreshInner(i)
+    local e = shown and entries.inner[i] or nil
+    if e == nil or wedges[i] == nil then return end
+    setIcon(wedges[i].icon, e, SLOT_ICON_BOX[e.type] or SLOT_ICON_BOX[6])
+    setText(wedges[i].text, e.text)
+    styleEntry("inner", i)
+    if hoveredRing == "inner" and hoveredIndex == i then showName() end
 end
 
 -- ring = "inner" / "outer", index into that ring's list; nil, nil = nothing

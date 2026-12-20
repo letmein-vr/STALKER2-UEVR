@@ -14,8 +14,8 @@
     Key design decisions:
       - NO SetActorEnableCollision(false): disabling collision may trigger the
         game's item-pickup/despawn system, destroying the actor on us.
-      - NO SetSimulatePhysics: these actors have bAlwaysCreatePhysicsState=false,
-        bEnableGravity=false -- they're static world items, not physics objects.
+      - SetSimulatePhysics only on a world DROP (2026-12-20, wakeDropped): static until then. A drop turns physics +
+        gravity on with the hand's velocity; the game puts the item back to static once it lies still.
       - Continuous actor position sync: UEVR hook overrides only the mesh's
         world transform cache. The actor's real stored position is unchanged.
         On hook removal UE recalculates from actor position. We keep actor
@@ -961,6 +961,7 @@ local function doGrab(actor, isPhysicsProp)
     end
 
     grabbed.actor       = actor
+    pcall(function() if _G.PickupFalls then _G.PickupFalls[actor:get_address()] = nil end end) -- caught mid-fall
     grabbed.mesh        = mesh
     grabbedIsPhysicsProp = isPhysicsProp == true
 
@@ -1364,6 +1365,7 @@ end
 -- pre- and post-engine tick, so 6 = ~3 frames.
 local DROP_REAPPLY_TICKS = 6
 
+
 local function applyDropPose(drop)
     pcall(function()
         if drop.rot ~= nil then
@@ -1375,12 +1377,191 @@ local function applyDropPose(drop)
     end)
 end
 
+-- Hand velocity at release (2026-12-20). The left controller is sampled every pre-engine tick while an item is
+-- held; the release velocity is taken over the last VEL_WINDOW_S, capped at MAX_DROP_SPEED.
+local VEL_WINDOW_S = 0.08
+local MAX_DROP_SPEED = 1500.0 -- cm/s
+local handSamples = {}
+local function sampleHand()
+    if not isGrabbing() then
+        if #handSamples > 0 then handSamples = {} end
+        return
+    end
+    pcall(function()
+        local c = controllers.getControllerLocation(Handed.Left)
+        if c == nil then return end
+        table.insert(handSamples, { t = os.clock(), X = c.X, Y = c.Y, Z = c.Z })
+        while #handSamples > 16 do table.remove(handSamples, 1) end
+    end)
+end
+uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta) sampleHand() end)
+
+local function releaseVelocity()
+    local n = #handSamples
+    if n < 2 then return nil end
+    local last = handSamples[n]
+    local first = nil
+    for i = n - 1, 1, -1 do
+        first = handSamples[i]
+        if last.t - first.t >= VEL_WINDOW_S then break end
+    end
+    local dt = last.t - first.t
+    if dt <= 0.001 then return nil end
+    local v = { X = (last.X - first.X) / dt, Y = (last.Y - first.Y) / dt, Z = (last.Z - first.Z) / dt }
+    local speed = math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
+    if speed > MAX_DROP_SPEED then
+        local k = MAX_DROP_SPEED / speed
+        v.X, v.Y, v.Z = v.X * k, v.Y * k, v.Z * k
+    end
+    return v
+end
+
+-- Scripted fall (2026-12-20) for items that cannot simulate. Many item meshes use their triangle mesh as the physics
+-- shape (BodySetup CollisionTraceFlag = UseComplexAsSimple, e.g. SM_cns_energy_drink): Chaos never simulates such a
+-- body, so SetSimulatePhysics does nothing (checked live: IsSimulatingPhysics stays false, also after rebuilding the
+-- body and after switching the flag at runtime). Those items fly here instead: the hand's velocity plus gravity, the
+-- item's lowest point traced against the world every tick, bouncing off what it hits (restitution / friction, as the
+-- physical throw), coming to rest on a floor. The actor is moved; its rotation stays as it left the hand.
+local FALL_GRAVITY_Z    = -980.0
+local FALL_RESTITUTION  = 0.3
+local FALL_FRICTION     = 0.6
+local FALL_REST_SPEED   = 60.0
+local FALL_MAX_BOUNCES  = 6
+local FALL_MAX_S        = 4.0
+local FALL_SKIN_CM      = 0.3
+_G.PickupFalls = _G.PickupFalls or {} -- [actor address] = fall; shared by both script instances (one runs each fall)
+
+local function fvlen(v) return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) end
+
+-- the item's lowest point relative to the actor location (its world bounds, at its current rotation)
+local function bottomOffset(actor, mesh)
+    local off = nil
+    pcall(function()
+        local b = mesh.StaticMesh:GetBounds()
+        local t = mesh:K2_GetComponentToWorld()
+        local a = actor:K2_GetActorLocation()
+        local o, e = b.Origin, b.BoxExtent
+        local cx, cy, lowZ, n = 0, 0, nil, 0
+        for _, sx in ipairs({ -1, 1 }) do
+            for _, sy in ipairs({ -1, 1 }) do
+                for _, sz in ipairs({ -1, 1 }) do
+                    local w = kismet_math_library:TransformLocation(t, uevrUtils.vector(o.X + sx * e.X, o.Y + sy * e.Y, o.Z + sz * e.Z))
+                    cx, cy, n = cx + w.X, cy + w.Y, n + 1
+                    if lowZ == nil or w.Z < lowZ then lowZ = w.Z end
+                end
+            end
+        end
+        off = { X = cx / n - a.X, Y = cy / n - a.Y, Z = lowZ - a.Z }
+    end)
+    return off or { X = 0, Y = 0, Z = 0 }
+end
+
+local function fallTrace(from, to, ignore)
+    local d = { X = to.X - from.X, Y = to.Y - from.Y, Z = to.Z - from.Z }
+    local dist = fvlen(d)
+    if dist < 0.01 then return nil end
+    local n = { X = d.X / dist, Y = d.Y / dist, Z = d.Z / dist }
+    local hd, normal = nil, nil
+    pcall(function()
+        local h = uevrUtils.getLineTraceHitResult(uevrUtils.vector(from.X, from.Y, from.Z), uevrUtils.vector(n.X, n.Y, n.Z),
+            0, false, ignore, nil, dist)
+        if h ~= nil then
+            local l = h.Location
+            hd = fvlen({ X = l.X - from.X, Y = l.Y - from.Y, Z = l.Z - from.Z })
+            normal = { X = h.ImpactNormal.X, Y = h.ImpactNormal.Y, Z = h.ImpactNormal.Z }
+        end
+    end)
+    if hd == nil or hd > dist then return nil end
+    if normal == nil or fvlen(normal) < 0.5 then normal = { X = -n.X, Y = -n.Y, Z = -n.Z } end
+    return hd, n, normal
+end
+
+local function startFall(drop)
+    local actor = drop.actor
+    local key = nil
+    pcall(function() key = actor:get_address() end)
+    if key == nil or _G.PickupFalls[key] ~= nil then return end
+    local a = nil
+    pcall(function() a = actor:K2_GetActorLocation() end)
+    if a == nil then return end
+    local off = bottomOffset(actor, drop.mesh)
+    local v = drop.vel or { X = 0, Y = 0, Z = 0 }
+    _G.PickupFalls[key] = { actor = actor, off = off, t0 = os.clock(), last = os.clock(),
+        pos = { X = a.X + off.X, Y = a.Y + off.Y, Z = a.Z + off.Z }, vel = { X = v.X, Y = v.Y, Z = v.Z }, bounces = 0,
+        ignore = { uevr.api:get_local_pawn(0), actor } }
+end
+
+local function stepFall(key, fall, now)
+    if not UEVR_UObjectHook.exists(fall.actor) or now - fall.t0 > FALL_MAX_S then _G.PickupFalls[key] = nil return end
+    local dt = math.min(now - fall.last, 0.05)
+    fall.last = now
+    if dt <= 0 then return end
+    local v = fall.vel
+    local np = { X = fall.pos.X + v.X * dt, Y = fall.pos.Y + v.Y * dt, Z = fall.pos.Z + v.Z * dt + 0.5 * FALL_GRAVITY_Z * dt * dt }
+    local nv = { X = v.X, Y = v.Y, Z = v.Z + FALL_GRAVITY_Z * dt }
+    local rest = false
+    local hd, n, normal = fallTrace(fall.pos, np, fall.ignore)
+    if hd ~= nil then
+        np = { X = fall.pos.X + n.X * hd + normal.X * FALL_SKIN_CM, Y = fall.pos.Y + n.Y * hd + normal.Y * FALL_SKIN_CM,
+               Z = fall.pos.Z + n.Z * hd + normal.Z * FALL_SKIN_CM }
+        local vn = nv.X * normal.X + nv.Y * normal.Y + nv.Z * normal.Z
+        if vn < 0 then
+            nv = { X = (nv.X - normal.X * vn) * FALL_FRICTION - normal.X * vn * FALL_RESTITUTION,
+                   Y = (nv.Y - normal.Y * vn) * FALL_FRICTION - normal.Y * vn * FALL_RESTITUTION,
+                   Z = (nv.Z - normal.Z * vn) * FALL_FRICTION - normal.Z * vn * FALL_RESTITUTION }
+        end
+        fall.bounces = fall.bounces + 1
+        if fall.bounces >= FALL_MAX_BOUNCES or (fvlen(nv) < FALL_REST_SPEED and normal.Z > 0.5) then rest = true end
+    end
+    fall.pos, fall.vel = np, nv
+    pcall(function()
+        fall.actor:K2_SetActorLocation(uevrUtils.vector(np.X - fall.off.X, np.Y - fall.off.Y, np.Z - fall.off.Z), false, {}, true)
+    end)
+    if rest then _G.PickupFalls[key] = nil end
+end
+
+-- one script instance runs the falls (both load: UEVR auto-load + Entry.lua's require)
+if not _G.PickupFallTickRegistered then
+    _G.PickupFallTickRegistered = true
+    uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
+        local now = os.clock()
+        for key, fall in pairs(_G.PickupFalls) do
+            local ok = pcall(stepFall, key, fall, now)
+            if not ok then _G.PickupFalls[key] = nil end
+        end
+    end)
+end
+
+-- After the drop pose has been held: physics on, with the hand's velocity. World items are static until the game
+-- wakes them (log 2026-12-20: an item released with simulate physics off hung in mid-air, velocity 0, for good; one
+-- that was simulating fell, then the game put it back to static once it lay still) - so the drop wakes it itself.
+local NONE_NAME = nil
+local function wakeDropped(drop)
+    if drop.mesh == nil or not UEVR_UObjectHook.exists(drop.mesh) then return end
+    pcall(function()
+        if NONE_NAME == nil then NONE_NAME = uevrUtils.fname_from_string("None") end
+        local mesh = drop.mesh
+        mesh:SetEnableGravity(true)
+        mesh:SetSimulatePhysics(true)
+        local v = drop.vel or { X = 0, Y = 0, Z = 0 }
+        mesh:SetPhysicsLinearVelocity(uevrUtils.vector(v.X, v.Y, v.Z), false, NONE_NAME)
+        mesh:WakeAllRigidBodies()
+    end)
+    -- a body Chaos will not simulate (complex-as-simple collision): fall by script instead
+    local simulating = false
+    pcall(function() simulating = drop.mesh:IsSimulatingPhysics(NONE_NAME) == true end)
+    if not simulating then startFall(drop) end
+end
+
 local function stepPendingDrop()
     local drop = pendingDrop
     if drop == nil then return end
     applyDropPose(drop)
     drop.ticks = drop.ticks - 1
-    if drop.ticks <= 0 then pendingDrop = nil end
+    if drop.ticks <= 0 then
+        pendingDrop = nil
+        wakeDropped(drop)
+    end
 end
 
 uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta) stepPendingDrop() end)
@@ -1408,6 +1589,18 @@ local function doRelease()
     -- released within a frame or two): the item never moved, so leave it alone.
     local hookActive = cachedHookState ~= nil
     local dropLoc, dropRot = heldMeshLoc, heldMeshRot
+    -- IK: the item is drawn on the left IK hand (stalker2/ik_weapon_sync.lua), which trails the controller - drop it
+    -- from where it is seen, not from its controller-based true pose (that made it jump at the release)
+    pcall(function()
+        if hands.isIKMode() then
+            local drawn = require("stalker2.ik_weapon_sync").getPickupRenderedPose()
+            if drawn ~= nil then
+                dropLoc = { X = drawn.X, Y = drawn.Y, Z = drawn.Z }
+                dropRot = { Pitch = drawn.Pitch, Yaw = drawn.Yaw, Roll = drawn.Roll }
+            end
+        end
+    end)
+    local dropVel = releaseVelocity()
     clearGrabState()
 
     -- Restore index finger regardless of path
@@ -1451,7 +1644,7 @@ local function doRelease()
             -- then the same K2_SetActorLocation call as before so the drop itself is
             -- unchanged. pickupDropKeepsPose = false restores the old origin drop.
             local keepPose = (Config == nil) or (Config.pickupDropKeepsPose ~= false)
-            local drop = {actor = actor, ticks = DROP_REAPPLY_TICKS}
+            local drop = {actor = actor, mesh = mesh, vel = dropVel, ticks = DROP_REAPPLY_TICKS}
             if keepPose and dropRot ~= nil then
                 drop.rot = {Pitch = dropRot.Pitch, Yaw = dropRot.Yaw, Roll = dropRot.Roll}
             end
