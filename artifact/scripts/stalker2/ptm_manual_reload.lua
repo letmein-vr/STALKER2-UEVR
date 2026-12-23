@@ -30,6 +30,9 @@ local reloadAnalyzer = require("stalker2.reload_analyzer")
 local reloadLearn = require("stalker2.reload_learn")
 
 local M = {}
+-- loaded here, not on first use: package.path only holds the scripts folder while the scripts start; inside a callback
+-- a module that is not loaded yet is "not found" (2026-12-23)
+M.roundGrips = require("stalker2.round_grip")
 
 -- Optional per-weapon overrides, keyed by SkeletalMesh get_fname().
 -- Only needed to supply charMontage fallback paths for tactical-first ammo
@@ -116,7 +119,7 @@ local WEAPON_PROFILES = {
     -- introJumpTicks is an untuned starting guess (proportioned like SPSA's, since this
     -- montage is a near-identical 2.994s vs RAM2's 5.3s) - watch it in-game and adjust.
     ["sk_m86000"]   = { charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/shg/m860/Reload/MG_fp_m860_reload_increased_tactical.MG_fp_m860_reload_increased_tactical" },
-    ["sk_m860"]     = { isTubeFed = true, openCylinderTime = true, introJumpTicks = 1,
+    ["sk_m860"]     = { isTubeFed = true, openCylinderTime = true, introJumpTicks = 1, shellByShell = true, roundGrip = "shell12",
                         charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/shg/m860/Reload/MG_fp_m860_reload_tactical.MG_fp_m860_reload_tactical" },
     -- MCP-confirmed 2026-08-17 (live, equipped): break-action double-barrel, same shape
     -- as TOZ-34 - linear 5.8s montage (Default->Ejected->Inserted, ReEjected->ReInserted,
@@ -136,7 +139,7 @@ local WEAPON_PROFILES = {
     -- sequence in tryInterceptReload. introJumpTicks is interpreted as ticks at a 60fps
     -- reference and converted to a real-seconds duration (see ANIM_JUMP_REFERENCE_FPS) -
     -- defaults to 120 (Rhino's current tuned value) if omitted.
-    ["sk_ram2"]     = { isTubeFed = true, openCylinderTime = true, introJumpTicks = 30,
+    ["sk_ram2"]     = { isTubeFed = true, openCylinderTime = true, introJumpTicks = 30, shellByShell = true, roundGrip = "shell12",
                         charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/shg/ram2/Reload/MG_fp_ram2_reload_tactical.MG_fp_ram2_reload_tactical" },
     -- MCP-confirmed 2026-08-16 (live, while equipped): tactical montage 2.667s, sections
     -- Default->In->In(loop)->Out/SingleBulletOut - identical shape to RAM2's. Live shell is
@@ -144,7 +147,7 @@ local WEAPON_PROFILES = {
     -- chain, so no magSocket override needed. introJumpTicks is an untuned starting guess
     -- (half of RAM2's 30, since this montage is roughly half RAM2's length) - watch it
     -- in-game and adjust.
-    ["sk_spsa"]     = { isTubeFed = true, openCylinderTime = true, introJumpTicks = 1,
+    ["sk_spsa"]     = { isTubeFed = true, openCylinderTime = true, introJumpTicks = 1, shellByShell = true, roundGrip = "shell12",
                         charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/shg/spsa/Reload/MG_fp_spsa_reload_tactical.MG_fp_spsa_reload_tactical" },
     -- MCP-confirmed 2026-08-16 (live, both equipped): break-action double-barrel, so the
     -- tactical montage is LINEAR (Default->Ejected->ReEjected, no self-looping "In" section
@@ -220,7 +223,9 @@ local WEAPON_PROFILES = {
     -- hip-grab is the whole gesture. introJumpTicks proportioned off TOZ-34's tuned 45 for
     -- its 5.8s montage, scaled to this weapon's 7.4667s tactical montage - still just a
     -- starting guess, watch it in-game and adjust.
-    ["sk_threeline"]= { isTubeFed = true, openCylinderTime = true, introJumpTicks = 65,
+    -- shellByShell + opensAction (2026-12-23, times read live): tactical Default 0 (first round counts at 2.384) / In
+    -- 2.8 (3.184) / Out 3.467; empty: 1.928 / In 2.333 (2.705) / Out 3.0. The intro opens the bolt.
+    ["sk_threeline"]= { isTubeFed = true, openCylinderTime = true, introJumpTicks = 65, shellByShell = true, opensAction = true, roundGrip = "cartridge",
                         charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/sr/ThreeLine/Reload/MG_fp_threeline_reload_tactical.MG_fp_threeline_reload_tactical" },
     -- Gauss - no tactical variant, use base reload
     ["sk_gauss"]    = { charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/sr/gauss/Reload/MG_fp_gauss_reload.MG_fp_gauss_reload" },
@@ -332,14 +337,22 @@ local function learnedProfile(need)
     return value
 end
 
--- the held item's offset on the hand mesh's jnt_l_hand: part-on-item-bone, then the inverse of the hand-in-bone grip
+-- the held item's offset on the hand mesh's jnt_l_hand: part-on-item-bone, then the inverse of the hand-in-bone grip.
+-- A single round (profile.roundGrip) has its own fitted grip instead (round_grip.lua).
 local function learnedHeldOffset()
-    local lp = learnedProfile("item")
-    local it = lp and lp.item
-    if it == nil or type(it.grip) ~= "table" then return nil end
-    local ml, mr = it.meshLoc or {0, 0, 0}, it.meshRot or {0, 0, 0}
-    local meshRel = { t = { x = ml[1], y = ml[2], z = ml[3] }, q = quat.fromRotator(mr[1], mr[2], mr[3]) }
-    local rel = reloadLearn.compose(meshRel, reloadLearn.inverse(it.grip))
+    local round = M.roundGrip()
+    local rel = nil
+    if round ~= nil then
+        rel = { t = { x = round.loc[1], y = round.loc[2], z = round.loc[3] },
+                q = quat.fromRotator(round.rot[1], round.rot[2], round.rot[3]) }
+    else
+        local lp = learnedProfile("item")
+        local it = lp and lp.item
+        if it == nil or type(it.grip) ~= "table" then return nil end
+        local ml, mr = it.meshLoc or {0, 0, 0}, it.meshRot or {0, 0, 0}
+        local meshRel = { t = { x = ml[1], y = ml[2], z = ml[3] }, q = quat.fromRotator(mr[1], mr[2], mr[3]) }
+        rel = reloadLearn.compose(meshRel, reloadLearn.inverse(it.grip))
+    end
     -- Per-weapon hand correction on top of the learned grip (Manual Reload Settings > "Learned mag grip adjust"), for
     -- grips that are right in the game but wrong in VR (the PTM's palm-under-the-mag grip pushes the mag through
     -- the fingers): rotation about the mag's own origin, location along the hand bone's axes.
@@ -370,7 +383,10 @@ end
 -- The left finger pose the game uses with the item ("item") or on the rack handle ("rack"); nil = not learned.
 function M.getCurrentReloadMontage() return currentReloadMontageName end
 
+-- "item" on a shell-by-shell gun = the round's own grip; "gameItem" = always the learned one (the hand on the bolt).
 function M.getLearnedFingers(kind)
+    local round = kind == "item" and M.roundGrip() or nil
+    if round ~= nil then return round.fingers end
     local lp = learnedProfile(kind == "rack" and "rack" or "item")
     if lp == nil then return nil end
     if kind == "rack" then
@@ -455,6 +471,11 @@ local physDrop = {slide = nil, samples = {}, fallVelocity = 0, fallReady = false
 local feedRoundWasVisible = {}  -- [address] = visibility of the weapon's feed round (jnt_bullet) before the reload hid it
 local leftHandComp  = nil
 local activeProfile = nil
+-- the fitted grip of the single round this gun loads (round_grip.lua), nil = none / learned poses off
+function M.roundGrip()
+    if activeProfile == nil or activeProfile.roundGrip == nil or Config.ptmUseLearnedPoses == false then return nil end
+    return M.roundGrips[activeProfile.roundGrip]
+end
 
 -- Input state
 local currentButtons = 0
@@ -1290,6 +1311,446 @@ function M.launcher.release(pawn)
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Shell by shell (2026-12-23), profiles with shellByShell (SPSA, M860 with the tube, RAM-2, Three-Line) while Config.ptmShellByShell is on.
+-- The game's tube reload is Default -> In -> In (loop) -> Out: every pass of In adds ONE shell (AnimNotify_WeaponAction;
+-- SPSA tactical: In 0.567-1.5 s, notify at 1.07 s; empty: the first shell at 2.27 s in Default, then the same loop).
+-- The plain insert runs all of it at 20x for 0.7 s = every shell. Here each inserted shell runs it only until the
+-- loaded count went up by one AND the loop started its next pass, then it is parked again:
+--   feed   : running, at most MAX_STEP_S of animation per tick (the next notify is ~0.5 s after the loop start);
+--   settle / parked : back in the pose of before the first shell and paused, waiting for the next shell from the hip or
+--            the trigger. Not left inside the loop: there the game's right hand is off fetching a shell, and the insert
+--            box + the glide's target hang on that shell's bone (jnt_bullet). The next shell starts at In;
+--   tail   : Out running (tube full / no shells left: the game goes there itself; trigger: jumped to Out).
+-- The trigger jumps with Montage_JumpToSection: from the start of In the normal way to Out leads over the next
+-- notify, which would add a shell nobody inserted.
+-- Empty gun: that first pose has the bolt open again, so after its shell the reload closes; the next shell from the hip
+-- starts a normal top-up reload.
+-- The dominant hand hangs on the rig's jnt_r_hand bone, which the game sends off to fetch shells: for the whole reload
+-- it is pinned to the gun body (jnt_offset, the bone's parent) where it was on the grip, and the game's shell is hidden
+-- (pin / handTick). The gun's bones are held still meanwhile (freeze): the reload tilts the gun body, which showed as the
+-- sped-up gun moving in the hand (Base/basic.lua takes out the body's position, not its rotation).
+-- opensAction (Three-Line): the action is opened by the reload's intro and closed by its end, so the gun is held still
+-- only in between: from the parked pose (bolt open) to the last round. The game's rounds are hidden from
+-- the first moment until the action has closed: its hand carries one in during the intro and more during the close. An
+-- empty gun goes on loading like any other (the bolt is open either way).
+-- A table on M, not locals: this file is at Lua's limit of 200 locals.
+-- ---------------------------------------------------------------------------
+M.shells = { a = nil, montage = nil, latch = false,
+    bolt = require("stalker2.manual_bolt"), BOLT_TAIL_RATE = 8.0, -- hand-worked bolt (Three-Line), see its host below
+    hand = nil, hidden = nil, HAND_BACK_S = 0.3, frozen = false, noFreeze = false,
+    rest = {}, overAt = nil, REST_AFTER_S = 5.0, HAND_WAIT_S = 5.0, HAND_NEAR_CM = 1.0, SETTLE_RATE = 0.05,
+    OPEN_TAIL_RATE = 1.5,
+    MAX_STEP_S = 0.10, FEED_TIMEOUT_S = 3.0, TAIL_TIMEOUT_S = 3.0, TAIL_RATE = 4.0 }
+
+function M.shells.log(fmt, ...)
+    local msg = string.format(fmt, ...)
+    pcall(function() uevr.params.functions.log_info("[Reload] shell by shell: " .. msg) end)
+end
+
+function M.shells.running()
+    return M.shells.a ~= nil and M.shells.a.phase ~= "parked"
+end
+
+function M.shells.ammo(pawn)
+    local n = nil
+    pcall(function() n = pawn:GetAmmoCountInWeapon() end)
+    return type(n) == "number" and n or nil
+end
+
+function M.shells.setAnim(pawn, wm, paused, rate)
+    if pawn ~= nil and pawn.Mesh ~= nil then
+        pawn.Mesh.bPauseAnims = paused
+        pawn.Mesh.GlobalAnimRateScale = rate
+    end
+    if wm ~= nil then
+        wm.bPauseAnims = paused
+        wm.GlobalAnimRateScale = rate
+    end
+end
+
+-- Over: both meshes back to normal speed. wm nil = leave the weapon alone (it is being taken away).
+function M.shells.release(pawn, wm)
+    if M.shells.a == nil then return end
+    M.shells.a = nil
+    tubeFedReloadParked  = false
+    charAnimResetArmed   = false
+    weaponAnimResetArmed = false
+    pcall(M.shells.setAnim, pawn, wm, false, 1.0)
+end
+
+-- The closing part runs out. The restore timers are armed out of reach, so every "a reload is still finishing" check
+-- in this file holds; release() disarms them.
+function M.shells.startTail(a, why)
+    a.phase = "tail"
+    a.deadline = os.clock() + M.shells.TAIL_TIMEOUT_S
+    tubeFedReloadParked = false
+    charAnimResetArmed, weaponAnimResetArmed = true, true
+    charAnimResetTime   = a.deadline + 1.0
+    weaponAnimResetTime = a.deadline + 1.0
+    M.shells.log("closing (%s)", why)
+end
+
+-- both montages to a section, or (section nil) back to the pose of before the first shell
+function M.shells.jump(ai, wm, a, section)
+    local wai = wm ~= nil and wm.AnimScriptInstance or nil
+    local wmontage = wai ~= nil and wai:GetCurrentActiveMontage() or nil
+    if section ~= nil then
+        local name = uevrUtils.fname_from_string(section)
+        ai:Montage_JumpToSection(name, a.montage)
+        if wmontage ~= nil then wai:Montage_JumpToSection(name, wmontage) end
+    else
+        ai:Montage_SetPosition(a.montage, a.parkPos)
+        if wmontage ~= nil then wai:Montage_SetPosition(wmontage, a.parkPos) end
+    end
+end
+
+function M.shells.jumpOut(ai, wm, a, why)
+    M.shells.jump(ai, wm, a, "Out")
+    M.shells.startTail(a, why)
+end
+
+-- Hold the gun's visible bones (bNoSkeletonUpdate): its montage keeps playing (the arms' ammo notify needs both
+-- running), only the pose on screen and of everything attached to the gun stays.
+function M.shells.freeze(wm, on)
+    if wm == nil or (on and M.shells.noFreeze) or (not on and not M.shells.frozen) then return end
+    local ok, err = pcall(function() wm.bNoSkeletonUpdate = on end)
+    if ok then M.shells.frozen = on else M.shells.log("gun not held still: %s", tostring(err)) end
+end
+
+-- The arms' reload is over: end the gun's own as well. The arms' montage is cut short at the end of the reload, the gun's
+-- is not: after an empty reload it had seconds left with jnt_r_hand off the grip, so the hand went back onto a moving
+-- bone and the next reload pinned it there (2026-12-23). Only the reload's own montage, never a shot that came after.
+function M.shells.stopGun(wm, a)
+    local ok, err = pcall(function()
+        if wm == nil or a.gunMontage == nil then return end
+        local wai = wm.AnimScriptInstance
+        local current = wai ~= nil and wai:GetCurrentActiveMontage() or nil
+        if current == nil or objAddr(current) ~= a.gunMontage then return end
+        wai:Montage_Stop(0.0, current)
+        M.shells.log("the gun's own reload animation stopped")
+    end)
+    if not ok then M.shells.log("gun animation not stopped: %s", tostring(err)) end
+end
+
+-- jnt_r_hand relative to the gun body, component space
+function M.shells.handRel(wm)
+    local boneF, bodyF = uevrUtils.fname_from_string(Config.weaponSocketName), uevrUtils.fname_from_string("jnt_offset")
+    if not wm:DoesSocketExist(boneF) or not wm:DoesSocketExist(bodyF) then return nil end
+    return kismet_math_library:MakeRelativeTransform(wm:GetSocketTransform(boneF, 2), wm:GetSocketTransform(bodyF, 2))
+end
+
+function M.shells.distance(a, b)
+    local p, q = a.Translation, b.Translation
+    return math.sqrt((p.X - q.X) ^ 2 + (p.Y - q.Y) ^ 2 + (p.Z - q.Z) ^ 2)
+end
+
+-- A reload was caught (hand still on the grip): dominant hand onto the gun body, the game's shell hidden.
+-- shot: not a reload, the game's hand is about to work the bolt (manual_bolt.lua): the hand only, no rounds, not held still
+function M.shells.pin(wm, p, shot)
+    if wm == nil or not p.shellByShell or Config.ptmShellByShell == false then return end
+    if M.shells.hand ~= nil then
+        M.shells.hand.backAt, M.shells.hand.ticks = nil, nil -- the next reload before the hand was given back
+        M.shells.hand.gunMontage = nil
+        if shot then return end
+        if M.shells.hidden == nil then -- pinned by a shot until now
+            M.shells.hidden = collectMagMeshes(wm, p, true)
+            setMagMeshesHidden(M.shells.hidden, true, wm)
+            M.shells.hand.open = p.opensAction == true
+        end
+        if not p.opensAction or M.shells.bolt.isOpen() then M.shells.freeze(wm, true) end
+        return
+    end
+    local ok, err = pcall(function()
+        local bone = Config.weaponSocketName
+        if type(bone) ~= "string" or bone == "jnt_offset" then return end
+        local rel = M.shells.handRel(wm)
+        if rel == nil then return end
+        -- soon after another reload the bone may not be back on the grip: then where it was before that one
+        local key, rest = tostring(lastInitWeaponName) .. "|" .. bone, nil
+        rest = M.shells.rest[key]
+        if rest ~= nil and M.shells.overAt ~= nil and os.clock() - M.shells.overAt < M.shells.REST_AFTER_S then
+            local off = M.shells.distance(rel, rest)
+            if off > M.shells.HAND_NEAR_CM then M.shells.log("hand bone %.1f cm off the grip, last grip used", off) end
+            rel = rest
+        else
+            M.shells.rest[key] = rel
+        end
+        local l, r = Config.weaponHandLocation or {}, Config.weaponHandRotation or {}
+        local grip = kismet_math_library:MakeTransform(uevrUtils.vector(l[1] or 0, l[2] or 0, l[3] or 0),
+            uevrUtils.rotator(r[1] or 0, r[2] or 0, r[3] or 0), uevrUtils.vector(1, 1, 1))
+        local t = kismet_math_library:ComposeTransforms(grip, rel)
+        local rot = kismet_math_library:Quat_Rotator(t.Rotation)
+        require("libs/hands").attachHandToMesh(Config.dominantHand, wm, "jnt_offset", { rot.Pitch, rot.Yaw, rot.Roll },
+            { t.Translation.X, t.Translation.Y, t.Translation.Z })
+        M.shells.hand = { weapon = lastInitWeaponName, rel = rel }
+        if shot then return end
+        M.shells.hidden = collectMagMeshes(wm, p, true)
+        setMagMeshesHidden(M.shells.hidden, true, wm)
+        M.shells.hand.open = p.opensAction == true
+        -- else held still once the action is open (parked); a bolt opened by hand is shown open by manual_bolt.lua
+        if not p.opensAction or M.shells.bolt.isOpen() then M.shells.freeze(wm, true) end
+    end)
+    if not ok then M.shells.log("hand not pinned: %s", tostring(err)) end
+end
+
+-- every tick: the hand back on its bone and the shell shown, a moment after the reload is over (the bone is on the
+-- grip again by then)
+function M.shells.handTick()
+    local h = M.shells.hand
+    if h == nil then return end
+    -- the gun's bones move during the intro and the close: hidden again whatever the game shows with each round
+    if h.open and M.shells.hidden ~= nil and h.weapon == lastInitWeaponName then
+        setMagMeshesHidden(M.shells.hidden, true, resolveWeaponMesh(nil))
+    end
+    if tubeFedReloadParked or M.shells.a ~= nil then
+        h.backAt, h.ticks = nil, nil
+        return
+    end
+    local now = os.clock()
+    M.shells.overAt = now
+    if h.backAt == nil then h.backAt = now + M.shells.HAND_BACK_S end
+    if now < h.backAt then return end
+    if h.weapon == lastInitWeaponName and now < h.backAt + M.shells.HAND_WAIT_S then
+        -- the gun moves again: a few ticks for its bones, then the hand waits until its bone is on the grip
+        h.ticks = (h.ticks or 0) + 1
+        if h.ticks == 1 then M.shells.freeze(resolveWeaponMesh(nil), false) end
+        if h.ticks < 4 then return end
+        -- the action is still closing (its rounds move with it)
+        if h.gunMontage ~= nil then
+            local ok, current = pcall(function() return resolveWeaponMesh(nil).AnimScriptInstance:GetCurrentActiveMontage() end)
+            if ok and current ~= nil and objAddr(current) == h.gunMontage then return end
+        end
+        local ok, off = pcall(function() return M.shells.distance(M.shells.handRel(resolveWeaponMesh(nil)), h.rel) end)
+        if ok and off > M.shells.HAND_NEAR_CM then
+            if h.ticks == 4 then M.shells.log("hand waits: its bone is %.1f cm off the grip", off) end
+            return
+        end
+    end
+    local hidden = M.shells.hidden
+    M.shells.hand, M.shells.hidden = nil, nil
+    M.shells.freeze(resolveWeaponMesh(nil), false)
+    if h.weapon ~= lastInitWeaponName then return end -- another weapon: Entry.lua has put the hand on that one
+    local ok, err = pcall(function()
+        local wm = resolveWeaponMesh(nil)
+        if wm == nil then return end
+        setMagMeshesHidden(hidden or {}, false, wm)
+        local hands = require("libs/hands")
+        if not hands.isIKMode() then
+            -- moved elsewhere meanwhile (ladder / cutscene montage, controller): not ours any more
+            local glove = hands.getHandComponent(Config.dominantHand)
+            if glove == nil or glove.AttachSocketName:to_string():gsub("%c", "") ~= "jnt_offset" then return end
+        end
+        hands.attachHandToMeshBlended(Config.dominantHand, wm, Config.weaponSocketName, Config.weaponHandRotation,
+            Config.weaponHandLocation, 0.12)
+    end)
+    if not ok then M.shells.log("hand not given back: %s", tostring(err)) end
+end
+
+-- A shell was seated. true = handled here; false = the plain insert (the whole reload at once) takes it.
+function M.shells.begin(pawn, wm, p)
+    if p == nil or not p.shellByShell or Config.ptmShellByShell == false then
+        M.shells.a = nil
+        return false
+    end
+    local before = M.shells.a
+    local ok, started = pcall(function()
+        local montage = M.shells.montage
+        local ammo = M.shells.ammo(pawn)
+        if wm == nil or montage == nil or ammo == nil then return false end
+        local ai = pawn.Mesh.AnimScriptInstance
+        if not ai:Montage_IsPlaying(montage) then return false end
+        local a = before
+        if a == nil or a.phase == "tail" then
+            a = { montage = montage, parkPos = ai:Montage_GetPosition(montage), empty = ammo == 0 }
+            if p.opensAction then
+                a.open, a.empty = true, false
+                if not M.shells.frozen then
+                    -- the round went in before the action was open: straight to the open pose, held after two ticks
+                    local open = (p.introJumpTicks or 0) / ANIM_JUMP_REFERENCE_FPS
+                    if a.parkPos < open then
+                        a.parkPos = open
+                        M.shells.jump(ai, wm, a, nil)
+                    end
+                    a.holdIn = 2
+                end
+            end
+        elseif a.phase ~= "feed" then
+            M.shells.jump(ai, wm, a, "In")
+        end
+        local wai = wm.AnimScriptInstance
+        local gunMontage = wai ~= nil and wai:GetCurrentActiveMontage() or nil
+        if gunMontage ~= nil then a.gunMontage = objAddr(gunMontage) end
+        a.target   = (a.phase == "feed") and (a.target + 1) or (ammo + 1)
+        a.phase    = "feed"
+        a.hitPos   = nil
+        a.deadline = os.clock() + M.shells.FEED_TIMEOUT_S
+        M.shells.setAnim(pawn, wm, false, 1.0) -- the speed is set by step(), from the next tick on
+        M.shells.a = a
+        M.shells.log("shell in, %d loaded -> %d", ammo, a.target)
+        return true
+    end)
+    if ok and started then return true end
+    if before ~= nil then
+        -- the game ended the reload between two shells: nothing left to run
+        M.shells.log("no reload to continue (%s)", tostring(started))
+        M.shells.release(pawn, wm)
+        return true
+    end
+    M.shells.log("not available (%s) - whole reload", tostring(started))
+    return false
+end
+
+-- per tick
+function M.shells.step(delta)
+    local a = M.shells.a
+    if a == nil then return end
+    local pawn, wm, over = nil, nil, nil
+    local ok, err = pcall(function()
+        pawn = uevr.api:get_local_pawn(0)
+        wm = resolveWeaponMesh(pawn)
+        local ai = pawn.Mesh.AnimScriptInstance
+        if not ai:Montage_IsPlaying(a.montage) then over = "reload over" return end
+        if a.phase == "parked" then
+            if a.finish and currentState == STATE_IDLE then M.shells.jumpOut(ai, wm, a, M.shells.bolt.wanted() and "bolt shut" or "trigger") end
+            if a.phase == "parked" then return end
+        elseif a.phase == "settle" then
+            -- a paused mesh does not take the new pose: two ticks at almost no speed first
+            a.settle = a.settle - 1
+            if a.settle <= 0 then a.phase = "parked" end
+            M.shells.setAnim(pawn, wm, a.phase == "parked", a.phase == "parked" and 1.0 or M.shells.SETTLE_RATE)
+            return
+        end
+        local now = os.clock()
+        local rate = math.max(1.0, math.min(SHELL_INSERT_RATE, M.shells.MAX_STEP_S / math.max(delta or 0, 0.004)))
+        if a.phase == "feed" then
+            local section = string.lower((ai:Montage_GetCurrentSection(a.montage):to_string():gsub("%c", "")))
+            local pos  = ai:Montage_GetPosition(a.montage)
+            local ammo = M.shells.ammo(pawn)
+            if section:find("out", 1, true) then
+                M.shells.startTail(a, "the game, " .. tostring(ammo) .. " loaded")
+            elseif ammo ~= nil and ammo >= a.target then
+                if a.hitPos == nil then a.hitPos = (section == "in") and pos or math.huge end
+                if section == "in" and pos < a.hitPos - 0.2 then
+                    if a.empty and currentState == STATE_IDLE then
+                        M.shells.jumpOut(ai, wm, a, "the gun was empty, " .. ammo .. " loaded")
+                    else
+                        M.shells.jump(ai, wm, a, nil)
+                        a.phase, a.settle = "settle", 2
+                        M.shells.setAnim(pawn, wm, false, M.shells.SETTLE_RATE)
+                        M.shells.log("%d loaded, waiting", ammo)
+                        return
+                    end
+                end
+            elseif now > a.deadline then
+                -- in case the held-still gun is what kept the shell out: not held any more this session
+                if M.shells.frozen then
+                    M.shells.freeze(wm, false)
+                    M.shells.noFreeze = true
+                end
+                M.shells.jumpOut(ai, wm, a, "no shell added, " .. tostring(ammo) .. " loaded")
+            end
+        elseif now > a.deadline then
+            over = "closing took too long"
+            return
+        end
+        if a.phase == "tail" then
+            if a.open and M.shells.bolt.wanted() then
+                rate = math.min(rate, M.shells.BOLT_TAIL_RATE) -- unseen: the bolt on screen is the player's
+                M.shells.freeze(wm, true)
+            else
+                rate = math.min(rate, a.open and M.shells.OPEN_TAIL_RATE or M.shells.TAIL_RATE)
+                if a.open then M.shells.freeze(wm, false) end -- the action closes in view
+            end
+        elseif a.holdIn ~= nil then
+            a.holdIn = a.holdIn - 1
+            if a.holdIn <= 0 then
+                a.holdIn = nil
+                M.shells.freeze(wm, true)
+            else
+                rate = M.shells.SETTLE_RATE
+            end
+        end
+        M.shells.setAnim(pawn, wm, false, rate)
+    end)
+    if ok and over == nil then return end
+    M.shells.log("done (%s)", ok and over or ("error: " .. tostring(err)))
+    -- a closing action runs on to its end (the hand waits for it, handTick)
+    local closesInView = a.open and a.phase == "tail" and not M.shells.bolt.wanted()
+    if ok and closesInView and M.shells.hand ~= nil then M.shells.hand.gunMontage = a.gunMontage end
+    if ok and over == "reload over" and not closesInView then M.shells.stopGun(wm, a) end
+    M.shells.release(pawn, wm)
+    -- a shell still in the hand has no reload to go into any more
+    if currentState == STATE_SHELL_HOLD then
+        if shellProxy ~= nil then shellProxy = M.shells.dropShell(shellProxy, pawn) end
+        currentState = STATE_IDLE
+    end
+end
+
+-- on_xinput_get_state: a pull while the reload is parked / feeding closes it. The game never sees that pull (it would
+-- fire as soon as the gun is ready); the next one fires.
+function M.shells.onTrigger(gamepad)
+    local down = (gamepad.bRightTrigger or 0) > 30
+    if not down then
+        M.shells.latch = false
+    elseif M.shells.a ~= nil and not M.shells.latch then
+        M.shells.latch = true
+        if not M.shells.bolt.wanted() then M.shells.a.finish = true end -- else the hand on the bolt closes it
+    end
+    if down or M.shells.a ~= nil then gamepad.bRightTrigger = 0 end
+end
+
+-- The hand-worked bolt's view of the reload (manual_bolt.lua)
+M.shells.bolt.host = {
+    enabled = function()
+        return enabled and Config.ptmShellByShell ~= false and activeProfile ~= nil and activeProfile.opensAction == true
+    end,
+    mesh  = function() return resolveWeaponMesh(nil) end,
+    idle  = function() return currentState == STATE_IDLE end,
+    ammo  = function() return M.shells.ammo(uevr.api:get_local_pawn(0)) end,
+    phase = function()
+        local a = M.shells.a
+        if a ~= nil then return (a.phase == "parked" or a.phase == "tail") and a.phase or "feed" end
+        if tubeFedReloadParked then return animJumpActive and "opening" or "parked" end
+        return nil
+    end,
+    shot = function(gunMontage)
+        M.shells.pin(resolveWeaponMesh(nil), activeProfile, true)
+        if M.shells.hand ~= nil then M.shells.hand.gunMontage = gunMontage end
+    end,
+    -- the bolt was left open: the game's reload, caught and parked unseen (tryInterceptReload)
+    startReload = function()
+        forceNativeReloadTicks = 3
+        spoofAt = os.clock()
+    end,
+    -- the bolt was shut: a reload still waiting for rounds runs out
+    close = function()
+        local a = M.shells.a
+        if a == nil then
+            if not tubeFedReloadParked or M.shells.montage == nil then return end
+            animJumpActive, animJumpElapsed = false, 0.0
+            a = { montage = M.shells.montage, phase = "parked", open = true, empty = false, parkPos = 0 }
+            pcall(function()
+                local current = resolveWeaponMesh(nil).AnimScriptInstance:GetCurrentActiveMontage()
+                if current ~= nil then a.gunMontage = objAddr(current) end
+            end)
+            M.shells.a = a
+        end
+        a.finish = true
+    end,
+    -- the top round is shown and placed by the bolt, not hidden with the game's others
+    takeRound = function(addr)
+        local taken = false
+        for i = #(M.shells.hidden or {}), 1, -1 do
+            if M.shells.hidden[i].addr == addr then
+                table.remove(M.shells.hidden, i)
+                taken = true
+            end
+        end
+        return taken
+    end,
+}
+
 -- the grenade's static mesh (loaded once if the game has not got it in memory)
 function M.launcher.round(p)
     local path = p.proxyMesh or p.launcherSkeletal -- the Holemaker: the launcher's own skeletal mesh
@@ -1326,7 +1787,8 @@ local function pickMagAsset(weaponMesh, profile, wantEmpty)
         local child = findLiveChildByAddr(weaponMesh, entry.addr)
         local mesh = nil
         if child ~= nil then pcall(function() mesh = child.StaticMesh end) end
-        if mesh ~= nil then
+        -- (the Three-Line's stripper clip, SM_ThreeLine_SM_bullet_loader, is no round)
+        if mesh ~= nil and not (profile and profile.isTubeFed and string.find(string.lower(entry.name or ""), "bullet_loader", 1, true)) then
             first = first or mesh
             local name = string.lower(entry.name or "")
             pcall(function() name = name .. " " .. string.lower(mesh:get_fname():to_string()) end)
@@ -1397,6 +1859,7 @@ local function destroyProxy(proxy, pawn)
     end
     return nil
 end
+M.shells.destroyProxy = destroyProxy -- M.shells.step is defined above this function
 
 -- UPDATED 2026-09-04: previously set ForegroundFOVEnabled=1.0 here to match the
 -- game's own "_fov"-suffixed weapon/hand materials. That assumption turned out to
@@ -1872,6 +2335,7 @@ local function doAbort(pawn, weaponMesh)
         awaitClose = nil
     end
     grabGlide = nil
+    M.shells.release(pawn, weaponMesh)
     -- the rack's parts are only touched while they still belong to the held weapon
     rackSlide.finish(weaponMesh ~= nil and objAddr(weaponMesh) == rackSlide.weaponAddr())
     rackGrabRequested = false
@@ -1942,6 +2406,8 @@ uevr.sdk.callbacks.on_script_reset(function()
         if wm then
             wm.bPauseAnims = false
             wm.GlobalAnimRateScale = 1.0
+            M.shells.freeze(wm, false)
+            if M.shells.hidden ~= nil then setMagMeshesHidden(M.shells.hidden, false, wm) end
         end
         M.launcher.release(pawn)
     end)
@@ -1973,6 +2439,9 @@ function M.onLevelChange()
         activeProfile.cachedLoaderAsset = nil
     end
     interceptedCharMontage = nil
+    M.shells.a, M.shells.montage = nil, nil
+    M.shells.hand, M.shells.hidden = nil, nil
+    M.shells.bolt.onLevelChange()
     -- The reload itself is over too. A load can bring back the same weapon name on a component at the same address,
     -- so no equip edge (M.init) follows; a reload left mid-way (DROPPED, AWAIT_RACK, a parked tube) then kept the new
     -- weapon paused every tick, the trigger blocked and the left hand locked. Every handle is FORGOTTEN, never
@@ -2013,7 +2482,7 @@ function M.isActive()
     -- "not ptmReload.isActive()" check around the reload-attachment block) - without this,
     -- a two-handed shotgun that runs dry leaves the left hand visually stuck to the gun
     -- instead of freeing it to reach for a shell.
-    return currentState ~= STATE_IDLE or tubeFedReloadParked or M.launcher.finish ~= nil
+    return currentState ~= STATE_IDLE or tubeFedReloadParked or M.launcher.finish ~= nil or M.shells.bolt.isGripping()
 end
 
 -- True while player is physically gripping any proxy mag/shell (eject, fresh, or shell).
@@ -2029,12 +2498,12 @@ function M.isHolding()
     -- so does gripping the slide / handle during a rack
     return currentState == STATE_EJECT_HOLD or currentState == STATE_HIP_HOLD or currentState == STATE_SHELL_HOLD
         or currentState == STATE_INSERTING
-        or (currentState == STATE_AWAIT_RACK and rackSlide.isGripping())
+        or (currentState == STATE_AWAIT_RACK and rackSlide.isGripping()) or M.shells.bolt.isGripping()
 end
 
 -- Left hand on the slide / handle (Entry.lua poses it with the weapon's rack grip pose instead of the mag grip)
 function M.isRackGripping()
-    return currentState == STATE_AWAIT_RACK and rackSlide.isGripping()
+    return (currentState == STATE_AWAIT_RACK and rackSlide.isGripping()) or M.shells.bolt.isGripping()
 end
 
 -- For rack_slide.lua's travel learning (Entry.lua tick): raw right trigger, and whether the manual
@@ -2054,6 +2523,7 @@ end
 -- reload waits for its round (parked) or is still running its opening (intro jump).
 _G.ptmBlocksTwoHanding = function()
     return currentState ~= STATE_IDLE or tubeFedReloadParked or animJumpActive or M.launcher.finish ~= nil
+        or M.shells.bolt.ownsHand()
 end
 
 -- Called from Entry.lua each tick (after currentPreset:Update) to cache
@@ -2093,6 +2563,13 @@ end
 -- outgoing weapon mesh is left alone: the game is already detaching / destroying it.
 function M.onWeaponLost()
     abortAndRestore(uevr.api:get_local_pawn(0), nil)
+    M.shells.hand, M.shells.hidden = nil, nil -- the hand went elsewhere with the weapon
+    if M.shells.frozen then -- the component can come back with the next weapon; if it is gone, M.init does this
+        pcall(function()
+            local wm = resolveWeaponMesh(nil)
+            if isAlive(wm) then M.shells.freeze(wm, false) end
+        end)
+    end
 end
 
 function M.setEnabled(val)
@@ -2223,6 +2700,10 @@ function M.init(leftHand, weaponName)
             end
         end
         if M.launcher.activeKey ~= nil then M.launcher.release(resetPawn) end
+        if M.shells.a ~= nil then M.shells.release(resetPawn, resolveWeaponMesh(resetPawn)) end
+        M.shells.montage = nil
+        M.shells.bolt.onEquip()
+        M.shells.freeze(resolveWeaponMesh(resetPawn), false)
         if (charAnimResetArmed or charAnimFastForwardArmed) and resetPawn then
             pcall(function()
                 local cm = resetPawn.Mesh
@@ -2591,7 +3072,8 @@ function M.tryInterceptReload(charMontage, montageName)
             if p.openCylinderTime then
                 animJumpActive        = true
                 animJumpElapsed       = 0.0
-                animJumpTargetSeconds = (p.introJumpTicks or 120) / ANIM_JUMP_REFERENCE_FPS
+                -- a bolt already opened by hand: nothing to wait for
+                animJumpTargetSeconds = (M.shells.bolt.isOpen() and 1 or p.introJumpTicks or 120) / ANIM_JUMP_REFERENCE_FPS
                 charMesh.bPauseAnims = false
                 if wm ~= nil then wm.bPauseAnims = false end
                 if p.launcherKey ~= nil then M.launcher.setAnim(pawn, false) end
@@ -2622,6 +3104,8 @@ function M.tryInterceptReload(charMontage, montageName)
     -- mid-reload action - hide them here, unhidden again at INSERT.
     if p.isTubeFed then
         tubeFedReloadParked = true
+        M.shells.a, M.shells.montage = nil, charMontage -- this reload's own montage (tactical / empty)
+        M.shells.pin(wm, p)
         if p.launcherKey ~= nil then
             M.launcher.hideActive = true
             M.launcher.hideRound(pawn)
@@ -2713,6 +3197,7 @@ end
 -- Handles button suppression during hold states, grip-press state transitions,
 -- and EJECT_HOLD grip-release -> DROPPING_EMPTY transition.
 function M.on_xinput_get_state(state)
+    M.shells.bolt.on_xinput_pre(state) -- the left grip on the bolt knob, the trigger with the bolt open
     local buttons = state.Gamepad.wButtons
     currentButtons = buttons
     rawTriggerHeld = (state.Gamepad.bRightTrigger or 0) > 30
@@ -2811,6 +3296,9 @@ function M.on_xinput_get_state(state)
         return
     end
 
+    -- Shell by shell: the trigger closes the reload, and does not fire until it was let go
+    if M.shells.a ~= nil or M.shells.latch then M.shells.onTrigger(state.Gamepad) end
+
     -- Block trigger during other active reload states.
     if currentState ~= STATE_IDLE then
         state.Gamepad.bRightTrigger = 0
@@ -2905,6 +3393,8 @@ end
 -- mag): weaponProfiles[w].learnedHeldAdjust[<mesh>] = { loc, rot }. Tactical and empty reloads with the same mag share
 -- it. A plain { loc, rot } at the top (the first, per-weapon version) still applies to mags without their own entry.
 local function heldAdjustKey()
+    -- a fitted round grip: its own entry, never the values tuned on top of the old learned grip
+    if M.roundGrip() ~= nil then return "round_" .. activeProfile.roundGrip end
     local lp = learnedProfile("item")
     local mesh = lp and lp.item and lp.item.mesh
     if type(mesh) ~= "string" then return nil end
@@ -3196,6 +3686,9 @@ local function completeShellInsert(pawn, weaponMesh, p)
         animJumpElapsed = 0.0
         print("[Reload][" .. p.id .. "] Intro-jump sequence cancelled - INSERT taking over.")
     end
+
+    -- one shell in = one shell loaded: the reload stays parked for the next one
+    if M.shells.begin(pawn, weaponMesh, p) then return end
 
     pcall(function()
         local charMesh = pawn.Mesh
@@ -3558,6 +4051,41 @@ function physDrop.releaseDroppingMagToPhysics(pawn)
     physDrop.fallVelocity   = 0
     physDrop.fallReady = true
     return false
+end
+
+-- A single round let go of away from the gun falls to the floor with the hand's velocity, like the mags. The engine
+-- cannot simulate most of them (2026-12-23: SM_ThreeLine_SM_bullet is complex-as-simple without any simple shape, see
+-- physical_pickup.lua), so those take the traced fall of the pump's casings (manual_pump.lua: gravity, bounces, sound).
+-- Always destroys the proxy and returns nil.
+function M.shells.dropShell(proxy, pawn)
+    local vel = physDrop.estimateVelocity()
+    physDrop.clearVelocity()
+    local ok, err = pcall(function()
+        if not isAlive(proxy) or pawn == nil then return end
+        local parts = { proxy }
+        for _, child in ipairs(aggregateChildren[proxy] or {}) do parts[#parts + 1] = child end
+        for _, part in ipairs(parts) do
+            local mesh = nil
+            pcall(function() mesh = part.StaticMesh end)
+            if mesh ~= nil then
+                local canSimulate = false
+                pcall(function()
+                    local g = mesh.BodySetup.AggGeom
+                    canSimulate = mesh.BodySetup.CollisionTraceFlag ~= 2
+                        and (#g.ConvexElems + #g.BoxElems + #g.SphylElems + #g.SphereElems) > 0
+                end)
+                local physics = canSimulate and physDrop.spawnPhysicsMag(part, pawn, vel)
+                if not physics then
+                    require("stalker2.manual_pump").dropRound(resolveWeaponMesh(pawn), mesh,
+                        part:K2_GetComponentLocation(), part:K2_GetComponentRotation(), vel)
+                end
+                print(string.format("[Reload] round dropped (%s), velocity %.0f %.0f %.0f", physics and "physics" or "traced fall",
+                    vel.X, vel.Y, vel.Z))
+            end
+        end
+    end)
+    if not ok then print("[Reload] round drop failed: " .. tostring(err)) end
+    return destroyProxy(proxy, pawn)
 end
 
 function physDrop.stepEjectSlide(delta, pawn, weaponMesh)
@@ -3944,17 +4472,28 @@ end
 -- hands input handler reads the raw pad before on_xinput_get_state suppresses the grip, so the press that
 -- grabs the slide (AWAIT_RACK) or the pouch mag (DROPPED -> HIP_HOLD) started the free-hand grip curl,
 -- which fought the per-frame pose (visible flick); the release at the magwell (INSERTING) did the same.
+-- Shells (tube-fed) are taken straight out of IDLE: there the open hand in the hip zone is locked before the press, and
+-- through the moment a reload asked for by that press needs to start.
 local leftInputLocked = false
 local function syncReloadInputLock()
     local want = currentState == STATE_AWAIT_RACK or currentState == STATE_DROPPED
-        or currentState == STATE_HIP_HOLD or currentState == STATE_INSERTING
-    if want == leftInputLocked then return end
+        or currentState == STATE_HIP_HOLD or currentState == STATE_INSERTING or M.shells.bolt.locksFingers()
+    if not want and enabled and activeProfile ~= nil and activeProfile.isTubeFed then
+        want = currentState == STATE_SHELL_HOLD or tubeFedSpoofPending
+            or (currentState == STATE_IDLE and handInHipZone == true and not wasGripXinput
+                and (tubeFedReloadParked or not activeProfile.reloadStartOnOverlap))
+    end
+    -- (the end of a two-hand / detector uncurl in Entry.lua may have taken the lock off: checked, not only remembered)
+    local ok, locked = pcall(function() return require("libs/hands").isInputLocked(Handed.Left) end)
+    if want == leftInputLocked and not (want and ok and not locked) then return end
     leftInputLocked = want
     pcall(function() require("libs/hands").setInputLocked(Handed.Left, want) end)
 end
 
 function M.on_pre_engine_tick(engine, delta, isReloading)
     syncReloadInputLock()   -- before every early-out: a disabled / idle tick still releases the lock
+    M.shells.handTick()     -- likewise
+    M.shells.bolt.tick(M.shells.bolt.host.enabled() and resolveWeaponMesh(nil) or nil, lastInitWeaponName)
     -- the dev preview mag leaves as soon as a reload (or the disable switch) takes over the hand
     if previewProxy ~= nil and (currentState ~= STATE_IDLE or not enabled) then destroyPreview() end
     if previewProxy ~= nil then updatePreviewOffset() end
@@ -3980,6 +4519,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
        and not animJumpActive
        and M.launcher.pauseIn == nil  -- the launcher's delayed pause (a reload the game started parks in IDLE)
        and M.launcher.finish == nil and M.launcher.drop == nil
+       and M.shells.a == nil
        and ejectHideUntil == 0 then
         return
     end
@@ -4011,6 +4551,8 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
         end
     end
 
+    if M.shells.a ~= nil then M.shells.step(delta) end
+
     if animJumpActive then
         local pawn = uevr.api:get_local_pawn(0)
         local wm = getPistolWeaponMesh(pawn)
@@ -4033,6 +4575,8 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
                 end
                 animJumpActive  = false
                 animJumpElapsed = 0.0
+                -- (M.shells.hand: only while the shell by shell reload holds the hand on this gun)
+                if activeProfile ~= nil and activeProfile.opensAction and M.shells.hand ~= nil then M.shells.freeze(wm, true) end
                 print("[Reload] Jump sequence complete. Anims paused.")
             end
         else
@@ -4103,7 +4647,8 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
     local p = activeProfile
 
     -- Force weapon anims paused every tick while any reload state is active.
-    if currentState ~= STATE_IDLE and not animJumpActive then
+    -- (not while a shell is feeding: the next one may already be in the hand)
+    if currentState ~= STATE_IDLE and not animJumpActive and not M.shells.running() then
         weaponMesh.bPauseAnims = true
     end
 
@@ -4215,13 +4760,8 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
         -- NOT stored in the module-level magMeshes: that list is the "hide these
         -- while reloading" set, and unlike a detachable magazine the tube's
         -- shells should stay visible throughout.
-        if not p.cachedMeshAsset then
-            local mags = collectMagMeshes(weaponMesh, p)
-            local firstLive = (#mags > 0) and findLiveChildByAddr(weaponMesh, mags[1].addr) or nil
-            if firstLive then
-                pcall(function() p.cachedMeshAsset = firstLive.StaticMesh end)
-            end
-        end
+        if not p.cachedMeshAsset then p.cachedMeshAsset = pickMagAsset(weaponMesh, p, false) end
+        physDrop.clearVelocity()
         shellProxy = spawnMagProxy(pawn, p, true, weaponMesh)
         if not isAlive(shellProxy) then
             print("[Reload][" .. (p and p.id or "?") .. "] ERROR: Failed to spawn shell proxy. Aborting.")
@@ -4251,6 +4791,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
             return
         end
         stepGrabGlide(delta)
+        if grabGlide == nil then physDrop.sampleVelocity(shellProxy) end   -- the hand's motion, for the throw
         if not isAlive(leftHandComp) then return end
 
         if gripReleased then
@@ -4292,9 +4833,9 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
                     completeShellInsert(pawn, weaponMesh, p)
                 end
             else
-                -- Released far from the tube socket - shell wasn't inserted, just discard it.
-                shellProxy = destroyProxy(shellProxy, pawn)
-                print("[Reload][" .. p.id .. "] Grip released far from tube socket - shell discarded.")
+                -- Released far from the tube socket - not inserted, it falls to the floor.
+                shellProxy = M.shells.dropShell(shellProxy, pawn)
+                print("[Reload][" .. p.id .. "] Grip released far from tube socket - shell dropped.")
             end
 
             -- The glide path leaves STATE_INSERTING in charge until the shell seats

@@ -14,6 +14,8 @@ Config = {
 	hapticFeedback = true,
 	twoHandedAiming = true,
 	twoHandGameLeftGrip = true, -- two-handing: left hand on the game's own measured grip, game fingers (stalker2/game_left_grip.lua)
+	manualBolt = true, -- Three-Line rifle: the left hand works the bolt (stalker2/manual_bolt.lua); needs ptmShellByShell
+	manualBoltCycle = true, -- ... and does so after every shot
 	manualShotgunPump = true, -- pump shotguns: pump by hand after each shot (stalker2/manual_pump.lua)
 	handsMode = 1,  -- 1 = glove hands, 2 = IK arms (scripts/hands.lua, libs/ik.lua + data/ik_parameters.json)
     -- Virtual Stock
@@ -226,6 +228,9 @@ Config = {
     -- Rhino (flickToClose profiles): after the speedloader seats, the reload only completes when
     -- the right hand flicks to the right (closing the cylinder). false = completes on seat (old).
     ptmFlickToClose = true,
+    -- Tube-fed shotguns (WEAPON_PROFILES shellByShell: SPSA): one inserted shell loads one shell; the trigger
+    -- closes the reload early. false = the first shell runs the whole reload (old).
+    ptmShellByShell = true,
     ptmFlickCloseSpeed = 150.0,           -- cm/s sideways speed of the gun tip / top that counts as a flick
 
     -- Physical knife melee (stalker2/knife_melee.lua): a fast swing of the dominant hand

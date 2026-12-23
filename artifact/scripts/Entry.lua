@@ -24,6 +24,7 @@ local magReload = require("stalker2.mag_reload") -- REQUIRED for attachment logi
 local ptmReload = require("stalker2.ptm_manual_reload") -- True Manual Reload for PTM
 local gameLeftGrip = require("stalker2.game_left_grip") -- two-handing on the game's own left grip (2026-12-02)
 local manualPump = require("stalker2.manual_pump") -- pump shotguns: pump by hand after each shot (2026-12-02)
+local manualBolt = require("stalker2.manual_bolt") -- bolt-action rifles: the bolt worked by the left hand (driven by ptmReload)
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
 require("stalker2.muzzle_flash_fix") -- keeps the muzzle flash on the barrel (the game offsets it per shot)
 local gestureKeys = require("stalker2.gesturekeys") -- analog quiet window while a gesture key is delivered
@@ -769,7 +770,8 @@ uevrUtils.registerMontageChangeCallback(function(montage, montageName)
         -- release the support hand from the weapon. The per-tick attach/detach block is
         -- guarded by 'not ptmReload.isActive()', so it won't run until reload is done,
         -- meaning the left hand PMC would stay stuck to the gun without this explicit release.
-        if ptmReload.isActive() then
+        -- (not while it holds the rifle's bolt knob: that hand is manual_bolt.lua's until it lets go)
+        if ptmReload.isActive() and not manualBolt.ownsHand() then
             local supportHand = 1 - Config.dominantHand
             hands.attachHandToController(supportHand)
             hands.setHoldingAttachment(supportHand, false)
@@ -1092,6 +1094,9 @@ local function getRackGripPose()
     if learned ~= nil and next(learned) ~= nil then return learned end
     local profile = currentWeaponName and Config.weaponProfiles[currentWeaponName]
     if profile and profile.rackGripPose then return profile.rackGripPose end
+    -- (a single round's pinch, round_grip.lua, is no grip on a handle: the learned reload fingers as before)
+    learned = ptmReload.getLearnedFingers("gameItem")
+    if learned ~= nil and next(learned) ~= nil then return learned end
     return getMagGripPose()
 end
 
@@ -2242,7 +2247,9 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                                     detectorGripLock.uncurl = true
                                     pcall(detectorGripLock.sync)
                                 end
-                            else
+                            elseif not manualBolt.ownsHand() then
+                                -- (else the hand is on the rifle's bolt knob: the grip press that took the knob may have
+                                -- started a two-handed hold for a tick, and its end must not pull the hand off again)
                                 releaseSupportHand()
                             end
                         end
@@ -2912,6 +2919,17 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
     -- Manual shotgun pump (stalker2/manual_pump.lua): after each shot, pump by hand (two-handed, left hand on the
     -- fore-end: back, then forward) before the next one. A new pump shotgun learns its pump from its first shot.
     do
+        local ssChanged, ssNew = imgui.checkbox("Load Shotgun Shell by Shell (SPSA, M860 tube, RAM-2, Three-Line; pull the trigger to finish early)",
+            Config.ptmShellByShell ~= false)
+        if ssChanged then Config.ptmShellByShell = ssNew; changed = true end
+        local mbChanged, mbNew = imgui.checkbox("Manual Bolt (Three-Line: left grip on the bolt knob, lift, pull back, push, turn down)",
+            Config.manualBolt ~= false)
+        if mbChanged then Config.manualBolt = mbNew; changed = true end
+        if Config.manualBolt ~= false then
+            local mcChanged, mcNew = imgui.checkbox("  Work the bolt after every shot##mbolt", Config.manualBoltCycle ~= false)
+            if mcChanged then Config.manualBoltCycle = mcNew; changed = true end
+            imgui.text("  Bolt: " .. manualBolt.statusText())
+        end
         local mpChanged, mpNew = imgui.checkbox("Manual Shotgun Pump (two-hand the fore-end, pump back and forward after each shot)",
             Config.manualShotgunPump == true)
         if mpChanged then Config.manualShotgunPump = mpNew; changed = true end

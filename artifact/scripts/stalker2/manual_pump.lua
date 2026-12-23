@@ -317,21 +317,20 @@ local function playShellSound(loc)
     end
 end
 
-local function spawnShell(L)
-    if L.eject == nil or cur == nil or cur.shellMesh == nil or not isAlive(cur.wm) then return end
+-- wm: the gun it leaves, mesh: the casing, e = { loc, rot, vel, yawRate } in the receiver's frame, gv: the gun's velocity
+local function throwShell(wm, shellMesh, e, gv)
     local ok, err = pcall(function()
         local pawn = uevr.api:get_local_pawn(0)
         if pawn == nil then return end
         if smClass == nil then smClass = uevrUtils.get_class("Class /Script/Engine.StaticMeshComponent") end
         local comp = uevr.api:add_component_by_class(pawn, smClass)
         if comp == nil then return end
-        comp:SetStaticMesh(cur.shellMesh)
+        comp:SetStaticMesh(shellMesh)
         comp:SetCollisionEnabled(0)
         comp:SetAbsolute(true, true, true) -- world space: never dragged along by the pawn
         pcall(function() uevrUtils.fixMeshFOV(comp, "ForegroundFOVEnabled", 0.0, false, false, false) end)
 
-        local e = L.eject
-        local offT = cur.wm:GetSocketTransform(fname(RECEIVER_JOINT), RTS_WORLD)
+        local offT = wm:GetSocketTransform(fname(RECEIVER_JOINT), RTS_WORLD)
         local localT = kismet_math_library:MakeTransform(uevrUtils.vector(e.loc[1], e.loc[2], e.loc[3]),
             uevrUtils.rotator(e.rot[1], e.rot[2], e.rot[3]), uevrUtils.vector(1, 1, 1))
         local w = kismet_math_library:ComposeTransforms(localT, offT)
@@ -341,14 +340,14 @@ local function spawnShell(L)
         -- the shell's traces ignore the player and the shotgun's own actor (it starts at the ejection port)
         local ignore = { pawn }
         pcall(function()
-            local owner = cur.wm:GetOwner()
+            local owner = wm:GetOwner()
             if owner ~= nil and owner:get_address() ~= pawn:get_address() then ignore[#ignore + 1] = owner end
         end)
         local s = {
             ignore = ignore,
             comp = comp,
             pos = { X = w.Translation.X, Y = w.Translation.Y, Z = w.Translation.Z },
-            vel = { X = v.X + gunVel.X, Y = v.Y + gunVel.Y, Z = v.Z + gunVel.Z + EJECT_LIFT_CMS * jitter() },
+            vel = { X = v.X + gv.X, Y = v.Y + gv.Y, Z = v.Z + gv.Z + EJECT_LIFT_CMS * jitter() },
             rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll },
             spin = { Pitch = (math.random() * 2 - 1) * 400, Yaw = (e.yawRate or 0) * 0.8 * jitter(), Roll = (math.random() * 2 - 1) * 200 },
             t0 = os.clock(), restAt = nil, bounces = 0,
@@ -364,8 +363,80 @@ local function spawnShell(L)
     if not ok then log("spawn shell: " .. tostring(err)) end
 end
 
+local function spawnShell(L)
+    if L.eject == nil or cur == nil or cur.shellMesh == nil or not isAlive(cur.wm) then return end
+    throwShell(cur.wm, cur.shellMesh, L.eject, gunVel)
+end
+
+-- the same thrown casing for other hand-worked actions (manual_bolt.lua)
+function M.throwShell(wm, shellMesh, eject)
+    if wm == nil or shellMesh == nil or eject == nil then return end
+    throwShell(wm, shellMesh, eject, { X = 0, Y = 0, Z = 0 })
+end
+
+-- a round let go of by the hand (ptm_manual_reload.lua dropShell): the same fall, from loc / rot with velocity vel (cm/s)
+function M.dropRound(wm, mesh, loc, rot, vel)
+    local ok, err = pcall(function()
+        local pawn = uevr.api:get_local_pawn(0)
+        if pawn == nil or mesh == nil then return end
+        if smClass == nil then smClass = uevrUtils.get_class("Class /Script/Engine.StaticMeshComponent") end
+        local comp = uevr.api:add_component_by_class(pawn, smClass)
+        if comp == nil then return end
+        comp:SetStaticMesh(mesh)
+        comp:SetCollisionEnabled(0)
+        comp:SetAbsolute(true, true, true)
+        pcall(function() uevrUtils.fixMeshFOV(comp, "ForegroundFOVEnabled", 0.0, false, false, false) end)
+        local ignore = { pawn }
+        pcall(function()
+            local owner = wm and wm:GetOwner()
+            if owner ~= nil and owner:get_address() ~= pawn:get_address() then ignore[#ignore + 1] = owner end
+        end)
+        local radius = nil
+        pcall(function()
+            local b = mesh:GetBounds().BoxExtent
+            radius = math.max(0.4, math.min(6, b.X, b.Y, b.Z))
+        end)
+        local function rnd(k) return (math.random() * 2 - 1) * k end
+        local s = {
+            ignore = ignore, comp = comp, radius = radius, flat = true,
+            pos = { X = loc.X, Y = loc.Y, Z = loc.Z }, vel = { X = vel.X, Y = vel.Y, Z = vel.Z },
+            rot = { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll },
+            spin = { Pitch = rnd(120), Yaw = rnd(90), Roll = rnd(120) },
+            t0 = os.clock(), restAt = nil, bounces = 0,
+        }
+        comp:K2_SetWorldLocationAndRotation(uevrUtils.vector(s.pos.X, s.pos.Y, s.pos.Z),
+            uevrUtils.rotator(s.rot.Pitch, s.rot.Yaw, s.rot.Roll), false, reusable_hit_result, true)
+        table.insert(shells, s)
+        while #shells > SHELL_MAX do
+            destroyShell(shells[1])
+            table.remove(shells, 1)
+        end
+    end)
+    if not ok then log("drop round: " .. tostring(err)) end
+end
+
+-- a dropped round that came to rest tips over onto its side (its axis is the mesh's X or Y, both level at 0 / 180)
+local FLAT_S = 0.12
+local function layFlat(s, now)
+    if s.flatDone then return end
+    if s.flatFrom == nil then
+        local function level(a) return math.floor(a / 180 + 0.5) * 180 end
+        s.flatFrom = { p = s.rot.Pitch, r = s.rot.Roll }
+        s.flatTo = { p = level(s.rot.Pitch), r = level(s.rot.Roll) }
+    end
+    local t = math.min((now - s.restAt) / FLAT_S, 1)
+    s.rot.Pitch = s.flatFrom.p + (s.flatTo.p - s.flatFrom.p) * t
+    s.rot.Roll = s.flatFrom.r + (s.flatTo.r - s.flatFrom.r) * t
+    if t >= 1 then s.flatDone = true end
+    pcall(function()
+        s.comp:K2_SetWorldLocationAndRotation(uevrUtils.vector(s.pos.X, s.pos.Y, s.pos.Z),
+            uevrUtils.rotator(s.rot.Pitch, s.rot.Yaw, s.rot.Roll), false, reusable_hit_result, true)
+    end)
+end
+
 local function stepShell(s, now, dt, pawn)
     local v = s.vel
+    local radius = s.radius or SHELL_RADIUS
     v.Z = v.Z + GRAVITY * dt
     local np = { X = s.pos.X + v.X * dt, Y = s.pos.Y + v.Y * dt, Z = s.pos.Z + v.Z * dt }
     local dx, dy, dz = np.X - s.pos.X, np.Y - s.pos.Y, np.Z - s.pos.Z
@@ -376,7 +447,7 @@ local function stepShell(s, now, dt, pawn)
             -- (until 2026-12-15 this trace silently never hit: uevrUtils.getLineTraceHitResult threw on these
             -- uevrUtils.vector() arguments - fixed in the library - so the shell never bounced)
             local h = uevrUtils.getLineTraceHitResult(uevrUtils.vector(s.pos.X, s.pos.Y, s.pos.Z),
-                uevrUtils.vector(dx / dist, dy / dist, dz / dist), 0, false, s.ignore or { pawn }, nil, dist + SHELL_RADIUS)
+                uevrUtils.vector(dx / dist, dy / dist, dz / dist), 0, false, s.ignore or { pawn }, nil, dist + radius)
             if h ~= nil then
                 hit = { loc = { X = h.Location.X, Y = h.Location.Y, Z = h.Location.Z },
                     n = { X = h.ImpactNormal.X, Y = h.ImpactNormal.Y, Z = h.ImpactNormal.Z } }
@@ -384,7 +455,7 @@ local function stepShell(s, now, dt, pawn)
         end)
         if hit ~= nil then
             local n = hit.n
-            np = { X = hit.loc.X + n.X * SHELL_RADIUS, Y = hit.loc.Y + n.Y * SHELL_RADIUS, Z = hit.loc.Z + n.Z * SHELL_RADIUS }
+            np = { X = hit.loc.X + n.X * radius, Y = hit.loc.Y + n.Y * radius, Z = hit.loc.Z + n.Z * radius }
             local vn = v.X * n.X + v.Y * n.Y + v.Z * n.Z
             if vn < 0 then
                 -- split into normal / tangential, bounce the normal part, drag the tangential part
@@ -402,8 +473,10 @@ local function stepShell(s, now, dt, pawn)
             if speed < REST_SPEED and n.Z > 0.6 then
                 -- lie still on its side
                 s.restAt = now
-                s.rot.Pitch = 0
-                s.rot.Roll = (math.random() < 0.5) and 90 or -90
+                if not s.flat then
+                    s.rot.Pitch = 0
+                    s.rot.Roll = (math.random() < 0.5) and 90 or -90
+                end
             end
         end
     end
@@ -433,6 +506,8 @@ local function simulateShells(now)
             if now - s.restAt > SHELL_REST_S then
                 destroyShell(s)
                 table.remove(shells, i)
+            elseif s.flat then
+                layFlat(s, now)
             end
         elseif now - s.t0 > SHELL_FLIGHT_MAX_S then
             destroyShell(s)
@@ -575,6 +650,12 @@ local function processSoundQueue(now)
     end
 end
 
+-- Other modules' say in which Wwise notifies are swallowed (manual_bolt.lua): fn(notify, locals) -> true = swallow
+local notifyFilters = {}
+function M.addNotifyFilter(fn) table.insert(notifyFilters, fn) end
+
+function M.replayNotify(notify, mesh, anim) replaySound({ notify = notify, mesh = mesh, anim = anim }) end
+
 local function hookPumpSounds()
     if soundHooked then return end
     soundHooked = true -- once per script load, whether or not it worked
@@ -587,7 +668,12 @@ local function hookPumpSounds()
         end
         -- runs for every Wwise anim notify in the game: the held-weapon check comes first and is cheap
         fn:hook_ptr(function(f, obj, locals, result)
-            if replaying or not pumpWanted or cur == nil or cur.joint == nil then return true end
+            if replaying then return true end
+            for _, filter in ipairs(notifyFilters) do
+                local okF, swallow = pcall(filter, obj, locals)
+                if okF and swallow then return false end
+            end
+            if not pumpWanted or cur == nil or cur.joint == nil then return true end
             local block = false
             pcall(function()
                 local mesh = locals.MeshComp
@@ -607,6 +693,7 @@ local function hookPumpSounds()
     end)
     if not ok then log("pump sounds: hook failed: " .. tostring(err)) end
 end
+M.hookNotifies = hookPumpSounds
 
 -- ---------------------------------------------------------------------------------------
 -- Per tick (Entry.lua, pre-engine tick): ctx = { weaponName, weaponMesh, busy }
