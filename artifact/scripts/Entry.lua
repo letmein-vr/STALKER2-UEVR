@@ -27,6 +27,7 @@ local manualPump = require("stalker2.manual_pump") -- pump shotguns: pump by han
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
 require("stalker2.muzzle_flash_fix") -- keeps the muzzle flash on the barrel (the game offsets it per shot)
 local gestureKeys = require("stalker2.gesturekeys") -- analog quiet window while a gesture key is delivered
+local swapSpeed = require("stalker2.swap_speed") -- faster unequip / equip animations after a weapon-slot key
 local knifeMelee = require("stalker2.knife_melee") -- physical knife swings -> RT, sped-up melee montage
 local physicalThrow = require("stalker2.physical_throw") -- grenades / bolts: hold RT, swing, release
 local bodyItems = require("stalker2.body_items") -- equipped sidearm / detector shown at their body zones
@@ -1194,6 +1195,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             bodyZoneDebug.onLevelChange() -- forget (never touch) old-world debug components
             pcall(bodyItems.onLevelChange) -- same for the items shown on the body
             pcall(vrWheel.onLevelChange) -- and the vanilla wheel / quick panel widgets
+            pcall(swapSpeed.onLevelChange) -- a swap cut short by the load
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
             pcall(binoculars.onLevelChange) -- same: old-world lens discs/capture are gone with the pawn
             if binocularFingers then pcall(binocularFingers.onLevelChange) end
@@ -1234,6 +1236,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     pcall(rackSlide.learnTick, delta, ptmReload.isTriggerHeld(), gameState.isReloading == true,
                         ptmReload.isIdleForLearning(), gameState._frameWeapon)
                 end
+                -- Fast weapon swaps: animation speed while a slot key's unequip / equip montages play.
+                pcall(swapSpeed.update)
                 -- Physical knife melee swing detection (cheap: two controller reads per tick,
                 -- and only while the knife is the equipped item).
                 pcall(knifeMelee.on_pre_engine_tick, delta, currentWeaponName)
@@ -2522,6 +2526,7 @@ uevr.sdk.callbacks.on_script_reset(function()
     bodyZoneDebug.destroy()
     pcall(binoculars.destroy) -- tear down capture + lens discs before the Lua state goes away
     gamepadState:Reset()
+    pcall(swapSpeed.reset)
     pcall(knifeMelee.reset)
     pcall(physicalThrow.reset)
     pcall(bodyItems.destroy)
@@ -2932,6 +2937,20 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
         Config.knifeMelee = km
         local kmChanged, kmNew = imgui.checkbox("Physical Knife Melee (swing right hand = attack)", km.enabled ~= false)
         if kmChanged then km.enabled = kmNew; changed = true end
+    end
+
+    -- Fast weapon swaps (stalker2/swap_speed.lua)
+    do
+        local ss = Config.swapSpeed or {}
+        Config.swapSpeed = ss
+        local ssChanged, ssNew = imgui.checkbox("Fast Weapon Swaps (holster gestures and VR wheel)", ss.enabled ~= false)
+        if ssChanged then ss.enabled = ssNew; changed = true end
+        if ss.enabled ~= false then
+            imgui.indent(20)
+            local srChanged, srNew = imgui.slider_float("Swap Speed (x, 1 = the game's own)##swapSpeed", tonumber(ss.animRate) or 6.0, 1.0, 10.0)
+            if srChanged then ss.animRate = srNew; changed = true end
+            imgui.unindent(20)
+        end
     end
 
     -- VR selection wheel on/off (same setting as Debug Dev Config > "VR Selection Wheel" > Enabled) and, while it is

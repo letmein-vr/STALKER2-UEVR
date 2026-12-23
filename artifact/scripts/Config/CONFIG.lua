@@ -239,6 +239,13 @@ Config = {
         log      = false,   -- trace swings / montages into log.txt (luakey echo channel)
     },
 
+    -- Fast weapon swaps (stalker2/swap_speed.lua): the unequip / equip animations after a holster gesture or a VR
+    -- wheel choice play at animRate (1 = the game's own speed, 10 = highest tested).
+    swapSpeed = {
+        enabled  = true,
+        animRate = 6.0,
+    },
+
     -- VR selection wheel (stalker2/vr_wheel.lua): replaces the game's weapon wheel with a ring at the hand
     -- (UEVR backend UI_Panels quad layer). hand: "left" / "right" (the older "button" / "other" still work).
     -- panel*: offset from the controller (forward / right / up, cm) and width (cm). moveCm: hand

@@ -17,6 +17,7 @@ require("Config.CONFIG")
 local GripGesture = require("stalker2.gripgesture")
 local gameState = require("stalker2.gamestate")
 local uevrUtils = require("libs/uevr_utils")
+local swapSpeed = require("stalker2.swap_speed") -- faster unequip / equip animations after a weapon-slot key
 
 local M = {}
 
@@ -120,6 +121,7 @@ local function tap(key)
     sendPrimer()
     uevrUtils.setTimeout(math.ceil(primeDelay() * 1000) + 1, function()
         gameState:SendKeyDown(key)
+        swapSpeed.arm(key)
         uevrUtils.setTimeout(math.ceil(minHold() * 1000) + 1, function()
             gameState:SendKeyUp(key)
         end)
@@ -147,6 +149,7 @@ local function pressNow(gesture, key, token)
     if gesture.keyPressToken ~= token then return end -- superseded by a newer activation
     suppressAnalogFor(minHold() + SUPPRESS_MARGIN)
     gameState:SendKeyDown(key)
+    swapSpeed.arm(key)
     gesture.keyState = "down"
     gesture.keyDownAt = os.clock()
     GripGesture.log("key " .. tostring(key) .. " down")
