@@ -296,6 +296,7 @@ end
 local smClass, shellSound, akStatics = nil, nil, nil
 
 local function destroyShell(s)
+    if s.destroy ~= nil then pcall(s.destroy) return end -- dropComponent: the owner knows its parts
     pcall(function() s.comp:K2_DestroyComponent(s.comp) end)
 end
 
@@ -415,7 +416,48 @@ function M.dropRound(wm, mesh, loc, rot, vel)
     if not ok then log("drop round: " .. tostring(err)) end
 end
 
--- a dropped round that came to rest tips over onto its side (its axis is the mesh's X or Y, both level at 0 / 180)
+-- A magazine let go of by the hand that the engine cannot simulate (ptm_manual_reload.lua dropHeldMag): the held
+-- component itself, parts attached to it included, takes the same fall and ends up on its side. destroy() removes it
+-- after the fall. False = not taken over, the caller still owns it.
+function M.dropComponent(wm, comp, vel, destroy)
+    local ok, err = pcall(function()
+        local pawn = uevr.api:get_local_pawn(0)
+        if pawn == nil or comp == nil then error("no pawn / component") end
+        comp:K2_DetachFromComponent(1, 1, 1, true)
+        local loc, rot = comp:K2_GetComponentLocation(), comp:K2_GetComponentRotation()
+        comp:SetAbsolute(true, true, true)
+        local ignore = { pawn }
+        pcall(function()
+            local owner = wm and wm:GetOwner()
+            if owner ~= nil and owner:get_address() ~= pawn:get_address() then ignore[#ignore + 1] = owner end
+        end)
+        local radius = 3
+        pcall(function()
+            local b = comp.StaticMesh:GetBounds().BoxExtent
+            radius = math.max(0.4, math.min(6, b.X, b.Y, b.Z))
+        end)
+        local function rnd(k) return (math.random() * 2 - 1) * k end
+        local s = {
+            ignore = ignore, comp = comp, radius = radius, flat = "side", destroy = destroy,
+            pos = { X = loc.X, Y = loc.Y, Z = loc.Z }, vel = { X = vel.X, Y = vel.Y, Z = vel.Z },
+            rot = { Pitch = rot.Pitch, Yaw = rot.Yaw, Roll = rot.Roll },
+            spin = { Pitch = rnd(60), Yaw = rnd(45), Roll = rnd(60) },
+            t0 = os.clock(), restAt = nil, bounces = 0,
+        }
+        comp:K2_SetWorldLocationAndRotation(uevrUtils.vector(s.pos.X, s.pos.Y, s.pos.Z),
+            uevrUtils.rotator(s.rot.Pitch, s.rot.Yaw, s.rot.Roll), false, reusable_hit_result, true)
+        table.insert(shells, s)
+        while #shells > SHELL_MAX do
+            destroyShell(shells[1])
+            table.remove(shells, 1)
+        end
+    end)
+    if not ok then log("drop component: " .. tostring(err)) end
+    return ok
+end
+
+-- a dropped round that came to rest tips over onto its side (its axis is the mesh's X or Y, both level at 0 / 180;
+-- flat = "side", a magazine: its long axis is the mesh's Z, level at roll 90 / -90)
 local FLAT_S = 0.12
 local function layFlat(s, now)
     if s.flatDone then return end
@@ -423,6 +465,7 @@ local function layFlat(s, now)
         local function level(a) return math.floor(a / 180 + 0.5) * 180 end
         s.flatFrom = { p = s.rot.Pitch, r = s.rot.Roll }
         s.flatTo = { p = level(s.rot.Pitch), r = level(s.rot.Roll) }
+        if s.flat == "side" then s.flatTo.r = level(s.rot.Roll - 90) + 90 end
     end
     local t = math.min((now - s.restAt) / FLAT_S, 1)
     s.rot.Pitch = s.flatFrom.p + (s.flatTo.p - s.flatFrom.p) * t

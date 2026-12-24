@@ -2275,6 +2275,18 @@ function physDrop.estimateVelocity()
     return v
 end
 
+-- Whether the engine can simulate this static mesh: it needs a simple collision shape and must not be
+-- complex-as-simple (SetSimulatePhysics is a silent no-op on the others and they hang in the air).
+function physDrop.canSimulate(mesh)
+    local can = false
+    pcall(function()
+        local g = mesh.BodySetup.AggGeom
+        can = mesh.BodySetup.CollisionTraceFlag ~= 2
+            and (#g.ConvexElems + #g.BoxElems + #g.SphylElems + #g.SphereElems) > 0
+    end)
+    return can
+end
+
 -- Returns true when the physics mag is in the world (the caller then destroys its proxy).
 function physDrop.spawnPhysicsMag(proxy, pawn, vel)
     if not isAlive(proxy) or pawn == nil then return false end
@@ -4068,13 +4080,7 @@ function M.shells.dropShell(proxy, pawn)
             local mesh = nil
             pcall(function() mesh = part.StaticMesh end)
             if mesh ~= nil then
-                local canSimulate = false
-                pcall(function()
-                    local g = mesh.BodySetup.AggGeom
-                    canSimulate = mesh.BodySetup.CollisionTraceFlag ~= 2
-                        and (#g.ConvexElems + #g.BoxElems + #g.SphylElems + #g.SphereElems) > 0
-                end)
-                local physics = canSimulate and physDrop.spawnPhysicsMag(part, pawn, vel)
+                local physics = physDrop.canSimulate(mesh) and physDrop.spawnPhysicsMag(part, pawn, vel)
                 if not physics then
                     require("stalker2.manual_pump").dropRound(resolveWeaponMesh(pawn), mesh,
                         part:K2_GetComponentLocation(), part:K2_GetComponentRotation(), vel)
@@ -4086,6 +4092,31 @@ function M.shells.dropShell(proxy, pawn)
     end)
     if not ok then print("[Reload] round drop failed: " .. tostring(err)) end
     return destroyProxy(proxy, pawn)
+end
+
+-- The fresh mag from the hip let go of away from the gun falls with the hand's velocity (until 2026-12-24 it was just
+-- destroyed). A single simulating mesh becomes the EjectedMagazine physics actor; a mag made of several parts (Rhino
+-- speedloader + its rounds, Holemaker) or one the engine cannot simulate falls as it is, by traces (manual_pump.lua).
+-- Always gives the proxy away and returns nil.
+function physDrop.dropHeldMag(proxy, pawn, weaponMesh)
+    local vel = physDrop.estimateVelocity()
+    physDrop.clearVelocity()
+    if not isAlive(proxy) then return destroyProxy(proxy, pawn) end
+    local mesh = nil
+    pcall(function() mesh = proxy.StaticMesh end)
+    local how = "not possible, removed"
+    if aggregateChildren[proxy] == nil and mesh ~= nil and physDrop.canSimulate(mesh)
+        and physDrop.spawnPhysicsMag(proxy, pawn, vel) then
+        destroyProxy(proxy, pawn)
+        how = "physics"
+    elseif require("stalker2.manual_pump").dropComponent(weaponMesh, proxy, vel,
+        function() destroyProxy(proxy, nil) end) then
+        how = "traced fall"
+    else
+        destroyProxy(proxy, pawn)
+    end
+    print(string.format("[Reload] fresh mag dropped (%s), velocity %.0f %.0f %.0f", how, vel.X, vel.Y, vel.Z))
+    return nil
 end
 
 function physDrop.stepEjectSlide(delta, pawn, weaponMesh)
@@ -4870,6 +4901,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
             end
         end
 
+        physDrop.clearVelocity()
         heldProxy = spawnMagProxy(pawn, p, true, weaponMesh)
         if not isAlive(heldProxy) then
             print("[Reload] ERROR: Failed to spawn hip proxy. Aborting.")
@@ -4889,6 +4921,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
             return
         end
         stepGrabGlide(delta)
+        if grabGlide == nil then physDrop.sampleVelocity(heldProxy) end   -- the hand's motion, for the throw
         if not isAlive(leftHandComp) then return end
 
         if gripReleased then
@@ -4945,7 +4978,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
                 end
             else
                 -- DROP (released far from socket)
-                heldProxy    = destroyProxy(heldProxy, pawn)
+                heldProxy    = physDrop.dropHeldMag(heldProxy, pawn, weaponMesh)
                 currentState = STATE_DROPPED
                 print("[Reload] Grip released far from socket - fresh mag dropped. Return to hip zone.")
             end
