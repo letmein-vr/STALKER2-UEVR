@@ -43,8 +43,12 @@ local controllers = require('libs/controllers')
 -- dot-form require, see ptm_manual_reload.lua
 local ik = require('libs/ik')
 local Config = require('Config.CONFIG')
+local gunKick = require('stalker2.gun_kick')
 
 local M = {}
+
+-- Gun Kick: the arm is solved against the kicked gun, and the pose recorded below carries the same kick
+ik.setAccessoryTargetFilter(gunKick.forRig)
 
 local HANDS_MODE_IK = 2
 local CAPTURE_PRIORITY = 1000 -- engine tick callbacks: ahead of the rig's solve (libs/ik.lua registers at priority 0)
@@ -143,6 +147,7 @@ local function place(key, component, alwaysFresh)
 		if render ~= nil then
 			writePose(component, render)
 			entry.rendered = render
+			if key == "weapon" then gunKick.setDrawn(entry.kick) end
 		end
 	end
 end
@@ -159,11 +164,19 @@ local function getTrackedWeapon(entry)
 end
 
 -- Base/basic.lua, post stereo (last view of the frame), after the weapon offsets and the two-handed rotation.
+-- Returns true while the weapon is drawn at the IK arm.
 function M.onWeaponPlaced(weapon)
-	if weapon == nil or not isEnabled() then entries.weapon = nil return end
+	if weapon == nil or not isEnabled() then entries.weapon = nil return false end
 	local address = weapon:get_address()
-	if not (isHandOnWeapon(Handed.Right, address) or isHandOnWeapon(Handed.Left, address)) then entries.weapon = nil return end
+	if not (isHandOnWeapon(Handed.Right, address) or isHandOnWeapon(Handed.Left, address)) then entries.weapon = nil return false end
 	place("weapon", weapon, false)
+	return true
+end
+
+-- the pose the arm is solved against: the weapon's true pose, with the kick of the coming frame on it
+local function solvedPose(key, entry)
+	if key ~= "weapon" then return entry.truePose, nil end
+	return gunKick.kicked(entry.truePose), gunKick.amount()
 end
 
 -- ---------------------------------------------------------------------------
@@ -256,8 +269,11 @@ uevrUtils.registerPreEngineTickCallback(function(engine, delta)
 			entry.rendered = nil
 			if postPhase then
 				entry.relative = entry.pending -- solved after the previous world tick, drawn in this frame
+				entry.kick = entry.pendingKick
 			else
-				entry.relative = worldToRelative(entry.truePose)
+				local pose, kick = solvedPose(key, entry)
+				entry.relative = worldToRelative(pose)
+				entry.kick = kick
 			end
 		end)
 		if not ok then entries[key] = nil end
@@ -269,7 +285,9 @@ uevrUtils.registerPostEngineTickCallback(function(engine, delta)
 	if next(entries) == nil or ik.getTickPhase() ~= "post" then return end
 	for key, entry in pairs(entries) do
 		local ok = pcall(function()
-			entry.pending = worldToRelative(entry.truePose)
+			local pose, kick = solvedPose(key, entry)
+			entry.pending = worldToRelative(pose)
+			entry.pendingKick = kick
 		end)
 		if not ok then entries[key] = nil end
 	end

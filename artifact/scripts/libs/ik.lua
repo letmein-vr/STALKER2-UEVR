@@ -686,6 +686,13 @@ local function getControllerTarget(hand, controller)
 	return loc, rot
 end
 
+-- Optional: func(parentAttachment, loc, rot) may move the solved target of a hand held on an attachment, e.g. for a
+-- recoil that only the drawn weapon shows. Returns the new loc, rot, or nil to leave it.
+local accessoryTargetFilter = nil
+function M.setAccessoryTargetFilter(func)
+	accessoryTargetFilter = func
+end
+
 local function getAccessoryTarget(handStatus)
 	local loc = nil
 	local rot = nil
@@ -701,6 +708,10 @@ local function getAccessoryTarget(handStatus)
 
 				loc = loc + mathLib.vectorRotate(offsetPos, rot)
 				rot = kismet_math_library:ComposeRotators(offsetRot, rot)
+			end
+			if accessoryTargetFilter ~= nil then
+				local newLoc, newRot = accessoryTargetFilter(handStatus.parentAttachment, loc, rot)
+				if newLoc ~= nil and newRot ~= nil then loc, rot = newLoc, newRot end
 			end
 		end
 	end

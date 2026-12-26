@@ -383,6 +383,8 @@ local function drawTimingUI()
     if e5 then GripGesture.KEY_RETRY = retry; Config.gestureTiming.keyRetry = retry end
     local e6, quiet = imgui.checkbox("Quiet sticks while a gesture key is sent (fixes gestures while moving)##griptiming", GripGesture.KEY_QUIET_STICKS)
     if e6 then GripGesture.KEY_QUIET_STICKS = quiet; Config.gestureTiming.keyQuietSticks = quiet end
+    local e7, direct = imgui.checkbox("Gestures and VR wheel without keys (keeps you running)##griptiming", Config.gestureTiming.directEquip ~= false)
+    if e7 then Config.gestureTiming.directEquip = direct end
 
     if imgui.button("Save Timing##griptiming") then
         Config:markDirty()

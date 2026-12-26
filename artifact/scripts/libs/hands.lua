@@ -513,6 +513,10 @@ function M.createComponent(skeletalMeshComponent, name, hand, definition)
 				uevrUtils.detachAndDestroyComponent(component, true)
 				return nil
 			end
+			-- The game's glove materials squeeze the hands into the picture's field of view. Entry.lua turns that off when
+			-- a weapon comes out; with empty hands they were drawn too low. Done here because this module also makes the
+			-- hands by itself (loading, suit change). The IK rig gets the same in scripts/hands.lua.
+			pcall(function() uevrUtils.fixMeshFOV(component, "ForegroundFOVEnabled", 0.0, false, false, false) end)
 			local baseRotation = skeletalMeshComponent.RelativeRotation
 			local finalRot = {Pitch=baseRotation.Pitch+offset.Pitch, Yaw=baseRotation.Yaw+offset.Yaw,Roll=baseRotation.Roll+offset.Roll}
 			uevrUtils.set_component_relative_transform(component, offset, finalRot)

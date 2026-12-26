@@ -114,7 +114,7 @@ local function releaseIfActive()
 end
 
 function M.update(pawn)
-    if not utils.validate_object(ForegripBox) then releaseIfActive() return end
+    if not utils.validate_object(ForegripBox) or gameState.leftHandFitting then releaseIfActive() return end
 
     local handBox = magReload.get_hand_box()
     if not utils.validate_object(handBox) then releaseIfActive() return end

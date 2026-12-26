@@ -10,7 +10,12 @@
 -- at Config.swapSpeed.animRate, but ONLY while an equip / unequip montage is the pawn's current one. The rate is
 -- also used by reloads, throws and the knife: a mesh whose rate is neither 1.0 nor ours belongs to one of them and
 -- is left alone, both when setting and when restoring.
+--
+-- The game's camera hangs on the arms' jnt_camera, which the equip / unequip animations move; run out this fast it
+-- flicks the view (2026-12-26). In Hands mode the headset follows it, so it is parked on the body from the key until
+-- the draw is over, as for a throw (stalker2/physical_throw.lua) or a fitted part (stalker2/fit_parts.lua).
 require("Config.CONFIG")
+local hands = require("libs/hands")
 
 local M = {}
 
@@ -19,12 +24,32 @@ local START_WAIT  = 1.0    -- s after the key for the first equip / unequip mont
 local GAP_WAIT    = 0.12   -- s without one before the swap counts as over (unequip and equip can be a tick apart)
 local MAX_SECONDS = 4.0    -- hard cap for one swap
 local MAX_RATE    = 10.0   -- highest rate tested
+local VIEW_SETTLE = 0.40   -- s the camera stays parked after the draw (the arms blend back to idle)
 
 local armedAt   = nil      -- os.clock() of the slot key, nil = idle
 local lastSeen  = nil      -- os.clock() an equip / unequip montage was last playing
 local rateSet   = nil      -- the rate written during this swap (the slider may move meanwhile)
 local itemMesh  = nil      -- the item component it was written to
 local recheck   = nil      -- a level change cut a swap short: the rate to look for on the new pawn
+
+local view        = nil    -- the parked camera, see holdView
+local viewEndAt   = nil    -- os.clock() when it is given back
+
+local function throwView() return require("stalker2.physical_throw") end
+
+local function holdView()
+    viewEndAt = nil -- (a swap right after another: still parked)
+    if view ~= nil or hands.isIKMode() then return end
+    local ok, v = pcall(function() return throwView().holdView() end)
+    if ok then view = v else print("[SwapSpeed] camera: " .. tostring(v)) end
+end
+
+local function releaseView(immediate)
+    viewEndAt = nil
+    local v = view
+    view = nil
+    if v ~= nil then pcall(function() throwView().releaseView(v, immediate) end) end
+end
 
 local function cfg()
     local c = Config.swapSpeed
@@ -88,6 +113,7 @@ end
 local function finish()
     local rate = rateSet
     armedAt, lastSeen, rateSet = nil, nil, nil
+    if view ~= nil then viewEndAt = os.clock() + VIEW_SETTLE end
     if rate == nil then itemMesh = nil return end
     releaseItem(rate)
     pcall(function()
@@ -103,7 +129,16 @@ function M.arm(key)
     if rateSet ~= nil then finish() end -- a second grab mid-swap: back to 1.0 until its own montage plays
     armedAt = os.clock()
     lastSeen = nil
+    holdView()
 end
+
+-- The game puts the gun away to change a part on it (fit_parts.lua): the same speed.
+function M.armPart()
+    if armedAt ~= nil or not M.isEnabled() or wantedRate() <= 1.0 then return end
+    armedAt, lastSeen = os.clock(), nil
+end
+
+function M.isArmed() return armedAt ~= nil end
 
 -- Every gameplay tick (Entry.lua); idle = two compares.
 function M.update()
@@ -116,6 +151,8 @@ function M.update()
             clearRate(wm, rate)
         end)
     end
+    -- (a throw that began meanwhile parks the camera itself: not back onto the arms under it)
+    if viewEndAt ~= nil and os.clock() >= viewEndAt and not throwView().isViewHeld() then releaseView(false) end
     if armedAt == nil then return end
 
     local now = os.clock()
@@ -147,10 +184,12 @@ end
 function M.onLevelChange()
     recheck = rateSet or recheck
     armedAt, lastSeen, rateSet, itemMesh = nil, nil, nil, nil
+    view, viewEndAt = nil, nil
 end
 
 function M.reset()
     finish()
+    releaseView(true)
 end
 
 return M

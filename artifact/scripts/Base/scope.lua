@@ -2327,7 +2327,8 @@ function ScopeController:Update(engine)
         -- scan_and_fix_materials() may already have set self.scope_mesh from its deeper scan.
         if not current_true_scope and self.scope_mesh and UEVR_UObjectHook.exists(self.scope_mesh) then
             local deep_addr = self.scope_mesh:get_address()
-            if self.tracked_main_mesh_addr ~= deep_addr then
+            -- (not a sight that is still in the player's hand: stalker2/fit_parts.lua)
+            if self.tracked_main_mesh_addr ~= deep_addr and deep_addr ~= GameState.pendingPartAddr then
                 was_scope_swapped = true
                 had_no_scope = true
                 self.tracked_main_mesh_addr = deep_addr

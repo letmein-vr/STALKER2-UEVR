@@ -70,6 +70,8 @@ end
 
 local function twoHandedAimingCB(gesture, context)
     if gesture:JustActivated() then
+        if gameState.leftHandFitting then return end -- a weapon part is in that hand (stalker2/fit_parts.lua)
+        if gameState.leftHandOnSwitch then return end -- the hand is at the fire mode switch (stalker2/fire_switch.lua)
         TwoHandedStateActive = true
         gameState.isTwoHanding = true
         gesture.leftGripGesture:Lock()
@@ -118,6 +120,13 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
         gripGesture = motionControllers.LeftGripAction,
         excludeAction = motionControllers.LeftTriggerAction,
         zone = bodyZones.leftHipZoneLH
+    })
+
+    -- the knife (2026-12-26): right hand across to the left hip; the left hand's mag pouch is at the same hip
+    local knifeGestureRH = GripGesture:new({
+        name = "Knife Gesture (RH)",
+        gripGesture = motionControllers.RightGripAction,
+        zone = bodyZones.leftHipZoneRH
     })
 
     local boltActionGestureRH = GripGesture:new({
@@ -188,13 +197,19 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
     })
 
     nightVisionGestureLH:SetExecutionCallback(createKeyHoldExecutionCB('L', 1000, 'nightVision'))
-    flashlightGestureRH:SetExecutionCallback(createKeyPresExecutionCB('L', 'flashlight'))
+    flashlightGestureRH:SetExecutionCallback(GestureKeys.flashlightCB)
     primaryWeaponGestureRH:SetExecutionCallback(createKeyPresExecutionCB('3', 'primaryWeapon'))
     secondaryWeaponGestureRH:SetExecutionCallback(createKeyPresExecutionCB('4', 'secondaryWeapon'))
     sidearmWeaponGestureRH:SetExecutionCallback(createKeyPresExecutionCB('2', 'sidearmWeapon'))
     -- meleeWeaponGestureLH callback removed: left hip zone is now used exclusively
     -- for the PTM manual reload mag-grab. Zone still evaluates (leftHipZoneLH.isActive).
     -- meleeWeaponGestureLH:SetExecutionCallback(createKeyPresExecutionCB('1', 'meleeWeapon'))
+    -- (not while the left hand brings a mag / shell to the gun: the gun is often held at this hip for that)
+    local knifeCB = createKeyPresExecutionCB('1', 'meleeWeapon')
+    knifeGestureRH:SetExecutionCallback(function(gesture, context)
+        if gesture:JustActivated() and ptmReload.isHolding() then return end
+        return knifeCB(gesture, context)
+    end)
     boltActionGestureRH:SetExecutionCallback(createKeyPresExecutionCB('6', 'boltAction'))
     grenadeGestureRH:SetExecutionCallback(withThrowDraw(createKeyPresExecutionCB('5', 'grenade'), 1))
 
@@ -204,7 +219,12 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
     pdaGestureLH:SetExecutionCallback(createKeyPresExecutionCB('M', 'pda'))
     -- reloadGestureRH:SetExecutionCallback(createKeyPresExecutionCB('R', 'reload'))
     reloadGestureRH:SetExecutionCallback(reloadSpoofCB)
-    modeSwitchZoneRH:SetExecutionCallback(createKeyPresExecutionCB('B', 'modeSwitch'))
+    -- (not with a gun whose switch the hand itself works: stalker2/fire_switch.lua)
+    local modeSwitchCB = createKeyPresExecutionCB('B', 'modeSwitch')
+    modeSwitchZoneRH:SetExecutionCallback(function(gesture, context)
+        if gesture:JustActivated() and require("stalker2.gamestate").fireSwitchByHand then return end
+        return modeSwitchCB(gesture, context)
+    end)
 
     twoHandedAimGestureRH:SetExecutionCallback(twoHandedAimingCB)
     weaponCustomizationGestureLH:SetExecutionCallback(createKeyPresExecutionCB('T', 'weaponCustomization'))
@@ -219,6 +239,7 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
                     primaryWeaponGestureRH,
                     secondaryWeaponGestureRH,
                     sidearmWeaponGestureRH,
+                    knifeGestureRH,
                     meleeWeaponGestureLH,
                     boltActionGestureRH,
                     grenadeGestureRH,
@@ -242,6 +263,7 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
                     primaryWeaponGestureRH,
                     secondaryWeaponGestureRH,
                     sidearmWeaponGestureRH,
+                    knifeGestureRH,
                     meleeWeaponGestureLH,
                     boltActionGestureRH,
                     grenadeGestureRH,

@@ -70,6 +70,7 @@ end
 
 local function twoHandedAimingCB(gesture, context)
     if gesture:JustActivated() then
+        if gameState.leftHandFitting then return end -- a weapon part is in that hand (stalker2/fit_parts.lua)
         TwoHandedStateActive = true
         gameState.isTwoHanding = true
         gesture.rightGripGesture:Lock()
@@ -181,7 +182,7 @@ local function createPreset(bodyZones, weaponZones, sittingExperience)
     })
 
     nightVisionGestureLH:SetExecutionCallback(createKeyHoldExecutionCB('L', 1000, 'nightVision'))
-    flashlightGestureRH:SetExecutionCallback(createKeyPresExecutionCB('L', 'flashlight'))
+    flashlightGestureRH:SetExecutionCallback(GestureKeys.flashlightCB)
     primaryWeaponGestureLH:SetExecutionCallback(createKeyPresExecutionCB('3', 'primaryWeapon'))
     secondaryWeaponGestureLH:SetExecutionCallback(createKeyPresExecutionCB('4', 'secondaryWeapon'))
     -- sidearmWeaponGestureLH callback removed: left hip zone is now used exclusively

@@ -656,6 +656,8 @@ function GameStateManager:find_scope_mesh_uncached(parent_mesh)
     -- Bug D fix: search grandchildren too so nested scopes (on rails) are found.
     local fallback = nil
     for _, component in ipairs(child_components) do
+        -- a sight still in the player's hand (stalker2/fit_parts.lua): the hidden one on the gun does not count yet
+        if self.pendingPartAddr ~= nil and component and component:get_address() == self.pendingPartAddr then goto nextComponent end
         -- Case-insensitive (2026-09-08): DLC attachments use mixed-case component names
         -- ("WeaponAttachmentSM_Wpn_Gp3a_Scope_01...") and were never detected before.
         if sm_class and component:is_a(sm_class) and string.find(component:get_fname():to_string():lower(), "scope", 1, true) then
@@ -677,6 +679,7 @@ function GameStateManager:find_scope_mesh_uncached(parent_mesh)
                 end
             end
         end
+        ::nextComponent::
     end
     return fallback
 end

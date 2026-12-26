@@ -25,9 +25,16 @@ local ptmReload = require("stalker2.ptm_manual_reload") -- True Manual Reload fo
 local gameLeftGrip = require("stalker2.game_left_grip") -- two-handing on the game's own left grip (2026-12-02)
 local manualPump = require("stalker2.manual_pump") -- pump shotguns: pump by hand after each shot (2026-12-02)
 local manualBolt = require("stalker2.manual_bolt") -- bolt-action rifles: the bolt worked by the left hand (driven by ptmReload)
+gameState.fitParts = require("stalker2.fit_parts") -- silencers / sights fitted by the left hand (a field: this file is near Lua's limit of locals)
+gameState.fireSwitch = require("stalker2.fire_switch") -- the gun's fire mode switch worked by the left hand
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
+local gunAlign = require("stalker2.gun_align") -- the gun moved / turned in the hand by the player (placed in Base/basic.lua)
+local handInteract = require("stalker2.hand_interact") -- things are used by the hand that touches them
+local unseenPeople = require("stalker2.unseen_people") -- people nobody can see update less often
+require("stalker2.aimed_shots") -- aimed spread + no aim assist, on / off for the plugin
 require("stalker2.muzzle_flash_fix") -- keeps the muzzle flash on the barrel (the game offsets it per shot)
 local gestureKeys = require("stalker2.gesturekeys") -- analog quiet window while a gesture key is delivered
+local inputActions = require("stalker2.input_actions") -- the game's input actions without a key
 local swapSpeed = require("stalker2.swap_speed") -- faster unequip / equip animations after a weapon-slot key
 local knifeMelee = require("stalker2.knife_melee") -- physical knife swings -> RT, sped-up melee montage
 local physicalThrow = require("stalker2.physical_throw") -- grenades / bolts: hold RT, swing, release
@@ -476,6 +483,7 @@ local function applyForegroundFOVFixExperiment(weaponMesh)
     end)
 end
 
+require("stalker2.depth_now").start(applyForegroundFOVFixExperiment) -- ... and in the frame something new is on the gun
 
 local weaponCheckTimer = 0
 local lastSupportHandState = false
@@ -531,6 +539,9 @@ _G.SuppressItemAttachment = false
 -- Helper to check if a montage should trigger attachment
 local function shouldAttachForMontage(montageName)
     if not montageName or montageName == "" then return false end
+    -- The empty hands coming up, played whenever an item is put away. Saved settings can have it listed (2026-12-26):
+    -- both hands were on the hidden game arms for the length of it, a flicker at every item put back on the body.
+    if montageName == "MG_fp_bh_equip" then return false end
     
     -- Check keyed table (new format)
     if Config.montageAttachmentList[montageName] then return true end
@@ -750,6 +761,8 @@ local function toggleAttachmentSimulation(enable)
     end
 end
 
+gameState.fitParts.onGiveUp = function() isWeaponModMontageActive = true end
+
 -- Montage change callback
 uevrUtils.registerMontageChangeCallback(function(montage, montageName)
     if montageName and montageName ~= "" then
@@ -813,7 +826,8 @@ uevrUtils.registerMontageChangeCallback(function(montage, montageName)
     local modNameLower = montageName and string.lower(montageName) or nil
     if modNameLower and (modNameLower:find("attach", 1, true) or modNameLower:find("detach", 1, true))
        and (modNameLower:find("silencer") or modNameLower:find("sight") or modNameLower:find("scope") or modNameLower:find("suppress") or modNameLower:find("grenlaunch") or modNameLower:find("gren_launch") or modNameLower:find("bucklaunch")) then
-        isWeaponModMontageActive = true
+        -- fitted by hand (stalker2/fit_parts.lua): that module has the hand and the part, none of the handling here
+        isWeaponModMontageActive = not gameState.fitParts.onMontage(montage, montageName)
         gameState.isWeaponModMontageActive = true
         activeWeaponModMontage = montage -- Capture montage object
         -- print("Weapon Mod montage detected: " .. montageName)
@@ -1201,10 +1215,13 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             pcall(bodyItems.onLevelChange) -- same for the items shown on the body
             pcall(vrWheel.onLevelChange) -- and the vanilla wheel / quick panel widgets
             pcall(swapSpeed.onLevelChange) -- a swap cut short by the load
+            pcall(inputActions.onLevelChange)
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
             pcall(binoculars.onLevelChange) -- same: old-world lens discs/capture are gone with the pawn
             if binocularFingers then pcall(binocularFingers.onLevelChange) end
             pcall(ptmReload.onLevelChange) -- and the reload montage / proxy mesh caches (/Game assets, freed on loads)
+            pcall(gameState.fitParts.onLevelChange)
+            pcall(gameState.fireSwitch.onLevelChange)
             pcall(gameLeftGrip.onLevelChange) -- old-world hand / rig components: forget, never touch
             pcall(manualPump.onLevelChange)   -- same for the shotgun pump parts
             gameGripAttached = false
@@ -1225,6 +1242,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             gameState:Update()
             handleCutscene2DMode()
             motionControllerActors:Update(engine)
+            gameState.fitParts.tick(gameState.inMenu or gameState.isInventoryPDA)
+            gameState.fireSwitch.tick(gameState.inMenu or gameState.isInventoryPDA or ptmReload.isActive())
             -- Gate reload tick work behind in-game check: both calls are no-ops
             -- in the main menu / pause menu (no pawn, no weapon, no mag box).
             if not gameState.inMenu then
@@ -1243,6 +1262,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 end
                 -- Fast weapon swaps: animation speed while a slot key's unequip / equip montages play.
                 pcall(swapSpeed.update)
+                pcall(inputActions.update) -- a quickslot action that has to be held
                 -- Physical knife melee swing detection (cheap: two controller reads per tick,
                 -- and only while the knife is the equipped item).
                 pcall(knifeMelee.on_pre_engine_tick, delta, currentWeaponName)
@@ -1586,6 +1606,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                             -- Per-item mesh offset for the items the attachments system does not own (knife,
                             -- bolt, grenades); consumed every frame by Base/basic.lua update_weapon_offset.
                             do
+                                gunAlign.setGun(currentWeaponName, isMeleeItem(currentWeaponName))
                                 local meshProfile = Config.weaponProfiles[currentWeaponName]
                                 if meshProfile and isMeleeItem(currentWeaponName) then
                                     _G.weaponMeshUserOffset = meshProfile.meshOffset
@@ -1667,6 +1688,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     else
                         print("Could not identify weapon name, using defaults")
                         currentWeaponName = nil
+                        gunAlign.setGun(nil)
                         Config.weaponSocketName = "S_Hand_R"
                         Config.weaponHandRotation = {0, 0, 0}
                         Config.weaponHandLocation = {0, 0, 0}
@@ -1733,7 +1755,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                         -- Ensure weapon hasn't changed since timeout started, and we aren't in a montage, menu, or attachment mod animation
                         -- The weapon component is recycled across weapons, so the mesh check alone let a switch
                         -- A -> B within 500 ms capture B's pose as A's (2026-12-06): the name must still match too.
-                        if capWeaponMesh == gameState:GetEquippedWeapon() and capWeaponName and capWeaponName == currentWeaponName and not gameState.isMontageAttached and not gameState.inMenu and not gameState.isInventoryPDA and not isWeaponModMontageActive and not isMagazineMontageActive then
+                        if capWeaponMesh == gameState:GetEquippedWeapon() and capWeaponName and capWeaponName == currentWeaponName and not gameState.isMontageAttached and not gameState.inMenu and not gameState.isInventoryPDA and not gameState.isWeaponModMontageActive and not isMagazineMontageActive then
                             -- PERF (2026-09-21): only capture when this weapon has no cached pose yet.
                             -- getSpecificHandPose() tier 1 returns the cached table anyway, so re-capturing
                             -- on EVERY equip only cost a throwaway PoseableMesh + ~20 MIDs and a full
@@ -2027,6 +2049,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                                 
                                 hasAttachedModMesh = true
                                 attachedModMesh = modMesh -- Store reference for cleanup
+                                pcall(uevrUtils.fixMeshFOV, modMesh, "ForegroundFOVEnabled", 0.0, false, false, false)
                                 
                                 -- Load Profile
                                 local rawName = modMesh:get_fname():to_string()
@@ -2247,7 +2270,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                                     detectorGripLock.uncurl = true
                                     pcall(detectorGripLock.sync)
                                 end
-                            elseif not manualBolt.ownsHand() then
+                            elseif not manualBolt.ownsHand() and not gameState.fitParts.handOnGun() and not gameState.fireSwitch.handOnGun() then
                                 -- (else the hand is on the rifle's bolt knob: the grip press that took the knob may have
                                 -- started a two-handed hold for a tick, and its end must not pull the hand off again)
                                 releaseSupportHand()
@@ -2321,7 +2344,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     -- Mirrors the branch structure of the block below exactly.
                     do
                         local supportHand = 1 - Config.dominantHand
-                        local owned = ptmReload.isHolding() or magGripPreview or rackGripPreview
+                        local owned = ptmReload.isHolding() or magGripPreview or rackGripPreview or gameState.fitParts.ownsHand() or gameState.fireSwitch.ownsHand()
                         if not owned and (currentSupportHandState or currentDetectorState) then
                             if currentDetectorState then
                                 owned = not Config.disableDetectorPose
@@ -2409,6 +2432,15 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
     -- VR selection wheel: A / B while it is open (fire mode / ammo type). Must stay FIRST: nothing else may see them.
     pcall(vrWheel.takeButtons, state)
 
+    if not (gameState.inMenu or gameState.isInventoryPDA) then
+        -- Weapon Alignment by hand: the sticks move the gun, not the player.
+        local alignOk, alignTakes = pcall(gunAlign.onInput, state)
+        if alignOk and alignTakes then return end
+    end
+
+    -- A squeeze of the hand that touches something uses it (stalker2/hand_interact.lua).
+    pcall(handInteract.onGrips, state, user_index)
+
     -- X <-> B swap (applied unconditionally before any guards)
     if state ~= nil and Config.swapXandB then
         local buttons = state.Gamepad.wButtons
@@ -2456,6 +2488,10 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
     -- VR binoculars zoom: right stick up/down steps the capture FOV while binoculars are held
     -- (edge-triggered, stick Y swallowed so the game never sees it).
     pcall(binoculars.on_xinput_get_state, state)
+
+    -- a weapon part in the left hand (before the reload: its grip and trigger presses are not for the gun)
+    pcall(gameState.fitParts.on_xinput, state, user_index)
+    pcall(gameState.fireSwitch.on_xinput, state, user_index) -- the same for the gun's fire mode switch
 
     -- PTM manual reload input: handles grip-press state transitions and button suppression
     ptmReload.on_xinput_get_state(state)
@@ -2514,6 +2550,7 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
     end
 
     gamepadState:Update(state)
+    pcall(handInteract.onInput, state, user_index)
 
     -- VR selection wheel: the final pad state (LB = the game's wheel button after the remap above).
     -- Must stay LAST: while the wheel is held it takes every input except LB away from the game.
@@ -2930,6 +2967,31 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             if mcChanged then Config.manualBoltCycle = mcNew; changed = true end
             imgui.text("  Bolt: " .. manualBolt.statusText())
         end
+        local fpChanged, fpNew = imgui.checkbox("Fit Silencers, Sights and Launchers by Hand (pick one in the selector, bring it to the gun; trigger = let the game do it)",
+            Config.fitPartsByHand ~= false)
+        if fpChanged then Config.fitPartsByHand = fpNew; changed = true end
+        if Config.fitPartsByHand ~= false then
+            local fsC, fsV = imgui.slider_float("  Sight Snap Distance (cm)##fitparts", Config.fitPartsSightRadius or 3.0, 1.0, 10.0)
+            if fsC then Config.fitPartsSightRadius = fsV; changed = true end
+            local frC, frV = imgui.slider_float("  Silencer / Launcher Snap Distance (cm)##fitparts", Config.fitPartsRadius or 6.0, 2.0, 15.0)
+            if frC then Config.fitPartsRadius = frV; changed = true end
+            local ftC, ftV = imgui.slider_float("  Silencer Turn (degrees)##fitparts", Config.fitPartsTurn or 120, 30, 360)
+            if ftC then Config.fitPartsTurn = ftV; changed = true end
+            imgui.text("  Part: " .. gameState.fitParts.statusText())
+            pcall(gameState.fitParts.drawGripTuning)
+        end
+        local fmChanged, fmNew = imgui.checkbox("Fire Mode Switch by Hand (left grip on the gun's own switch, move it; off = the old gesture)",
+            Config.fireSwitchByHand ~= false)
+        if fmChanged then Config.fireSwitchByHand = fmNew; changed = true end
+        if Config.fireSwitchByHand ~= false then
+            local fgC, fgV = imgui.slider_float("  Switch Grab Distance (cm)##fireswitch", Config.fireSwitchRadius or 5.0, 2.0, 12.0)
+            if fgC then Config.fireSwitchRadius = fgV; changed = true end
+            local faC, faV = imgui.slider_float("  Fingers Along the Lever (cm)##fireswitch", Config.fireSwitchAlong or 0.0, -3.0, 3.0)
+            if faC then Config.fireSwitchAlong = faV; changed = true end
+            local foC, foV = imgui.slider_float("  Fingers Away From the Gun (cm)##fireswitch", Config.fireSwitchOut or 0.0, -3.0, 3.0)
+            if foC then Config.fireSwitchOut = foV; changed = true end
+            imgui.text("  Switch: " .. gameState.fireSwitch.statusText())
+        end
         local mpChanged, mpNew = imgui.checkbox("Manual Shotgun Pump (two-hand the fore-end, pump back and forward after each shot)",
             Config.manualShotgunPump == true)
         if mpChanged then Config.manualShotgunPump = mpNew; changed = true end
@@ -2998,8 +3060,32 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
     local hapticChanged, newHaptic = imgui.checkbox("Haptic Feedback (Gestures)", Config.hapticFeedback)
     if hapticChanged then Config.hapticFeedback = newHaptic; changed = true end
 
-    local recoilChanged, newRecoil = imgui.checkbox("Recoil", Config.recoil)
+    local recoilChanged, newRecoil = imgui.checkbox("Recoil (moves the view)", Config.recoil)
     if recoilChanged then Config.recoil = newRecoil; changed = true end
+
+    do
+        local c, v = imgui.checkbox("Gun Kick (only the gun moves, shots are unaffected; not used with Recoil)", Config.gunKick)
+        if c then Config.gunKick = v; changed = true end
+        c, v = imgui.checkbox("Aimed Spread, No Aim Assist (a gun pointed by hand shoots as if aimed)", Config.aimedShots)
+        if c then Config.aimedShots = v; changed = true end
+
+        gunAlign.drawMenu()
+
+        c, v = imgui.checkbox("Use Things by Hand (grip or the Interact button near doors, bodies, items)", Config.handInteract)
+        if c then Config.handInteract = v; changed = true end
+        if Config.handInteract then
+            imgui.indent(20)
+            c, v = imgui.slider_float("Reach of the hands (cm)##handInteract", tonumber(Config.handInteractReach) or 20.0, 8.0, 40.0)
+            if c then Config.handInteractReach = v; changed = true end
+            c, v = imgui.checkbox("Looking at things still works too##handInteract", Config.handInteractLook)
+            if c then Config.handInteractLook = v; changed = true end
+            imgui.unindent(20)
+        end
+
+        c, v = imgui.checkbox("Unseen People Update Less Often (performance)", Config.easyUnseenPeople)
+        if c then Config.easyUnseenPeople = v; changed = true end
+        imgui.text("  " .. unseenPeople.statusText())
+    end
 
     local twoHandedChanged, newTwoHanded = imgui.checkbox("Two-Handed Aiming", Config.twoHandedAiming)
     if twoHandedChanged then Config.twoHandedAiming = newTwoHanded; changed = true end
@@ -3043,7 +3129,7 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
         local sidearmWeaponChanged, newSidearmWeapon = imgui.checkbox("Sidearm Weapon (right hip using right hand)", Config.gestures.sidearmWeapon)
         if sidearmWeaponChanged then Config.gestures.sidearmWeapon = newSidearmWeapon; changed = true end
 
-        local meleeWeaponChanged, newMeleeWeapon = imgui.checkbox("Melee Weapon (left hip using left hand)", Config.gestures.meleeWeapon)
+        local meleeWeaponChanged, newMeleeWeapon = imgui.checkbox("Knife (left hip using right hand)", Config.gestures.meleeWeapon)
         if meleeWeaponChanged then Config.gestures.meleeWeapon = newMeleeWeapon; changed = true end
 
         -- Equipped items shown on the body (placement sliders live in Debug Dev Config > "Items On Body")

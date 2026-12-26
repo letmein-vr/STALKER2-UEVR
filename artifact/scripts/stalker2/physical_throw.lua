@@ -509,29 +509,25 @@ local function finishCameraBlend()
     if b ~= nil then pcall(setCameraRelative, b.component, b.to.loc, b.to.rot) end
 end
 
+local function releaseView(st, immediate)
+    for _, modifier in ipairs(st.modifiers) do
+        pcall(function() modifier:EnableModifier() end)
+    end
+    return releaseCamera(st, immediate)
+end
+
 local function endStabilize(immediate)
     local st = stabilize
     stabilize = nil
     if st == nil then return end
-    for _, modifier in ipairs(st.modifiers) do
-        pcall(function() modifier:EnableModifier() end)
-    end
     local hadCamera = st.camera ~= nil
-    local cameraBack = releaseCamera(st, immediate)
+    local cameraBack = releaseView(st, immediate)
     log(string.format("camera window ended after %.0f ms: %d modifier(s) re-enabled, most active shakes seen %d, camera %s",
         (os.clock() - st.startedAt) * 1000, #st.modifiers, st.shakesSeen,
         hadCamera and (cameraBack and "back on its bone" or "FAILED to re-attach") or "was not held"))
 end
 
-local function startStabilize()
-    if cfg().stabilizeCamera == false then return end
-    local now = os.clock()
-    if stabilize ~= nil then
-        -- a window is still open (quick follow-up throw): extend it instead of snapping the camera back and forth
-        stabilize.startedAt, stabilize.endAt = now, now + STABILIZE_MAX_S
-        if stabilize.camera == nil then holdCamera(stabilize) end
-        return
-    end
+local function holdView(now)
     finishCameraBlend()
     local st = { startedAt = now, endAt = now + STABILIZE_MAX_S, modifiers = {}, shakesSeen = 0 }
     pcall(function()
@@ -554,7 +550,24 @@ local function startStabilize()
         manager:StopAllCameraShakes(true)
     end)
     holdCamera(st)
-    stabilize = st
+    return st
+end
+-- the same hold for another module (stalker2/fit_parts.lua): it keeps what holdView returns and gives it back; the way
+-- back onto the bone is eased by this module's tick
+M.holdView = function() return holdView(os.clock()) end
+M.releaseView = releaseView
+M.isViewHeld = function() return stabilize ~= nil end
+
+local function startStabilize()
+    if cfg().stabilizeCamera == false then return end
+    local now = os.clock()
+    if stabilize ~= nil then
+        -- a window is still open (quick follow-up throw): extend it instead of snapping the camera back and forth
+        stabilize.startedAt, stabilize.endAt = now, now + STABILIZE_MAX_S
+        if stabilize.camera == nil then holdCamera(stabilize) end
+        return
+    end
+    stabilize = holdView(now)
 end
 
 -- kind = the character montage this tick. A montage that is not a throw / equip (hit reaction, death ...) ends the

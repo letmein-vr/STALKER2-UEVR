@@ -27,6 +27,14 @@ local function HapticRightCB(gesture, context)
 end
 
 
+-- the old fire mode zone: silent with a gun whose switch the hand itself works (stalker2/fire_switch.lua)
+local function modeSwitchHaptic(callback)
+    if callback == nil then return nil end
+    return function(gesture, context)
+        if not require("stalker2.gamestate").fireSwitchByHand then callback(gesture, context) end
+    end
+end
+
 local function toggleHaptic(bodyZones, weaponZones, enabled)
     local hapticFeedbackLH = enabled and HapticLeftCB or nil
     local hapticFeedbackRH = enabled and HapticRightCB or nil
@@ -38,7 +46,7 @@ local function toggleHaptic(bodyZones, weaponZones, enabled)
     bodyZones.leftChestZoneLH:SetExecutionCallback(hapticFeedbackLH)
     bodyZones.rightChestZoneLH:SetExecutionCallback(hapticFeedbackLH)
     weaponZones.reloadZoneLH:SetExecutionCallback(hapticFeedbackLH)
-    weaponZones.modeSwitchZoneLH:SetExecutionCallback(hapticFeedbackLH)
+    weaponZones.modeSwitchZoneLH:SetExecutionCallback(modeSwitchHaptic(hapticFeedbackLH))
 
     bodyZones.headZoneRH:SetExecutionCallback(hapticFeedbackRH)
     bodyZones.leftShoulderZoneRH:SetExecutionCallback(hapticFeedbackRH)
@@ -48,7 +56,7 @@ local function toggleHaptic(bodyZones, weaponZones, enabled)
     bodyZones.leftChestZoneRH:SetExecutionCallback(hapticFeedbackRH)
     bodyZones.rightChestZoneRH:SetExecutionCallback(hapticFeedbackRH)
     weaponZones.reloadZoneRH:SetExecutionCallback(hapticFeedbackRH)
-    weaponZones.modeSwitchZoneRH:SetExecutionCallback(hapticFeedbackRH)
+    weaponZones.modeSwitchZoneRH:SetExecutionCallback(modeSwitchHaptic(hapticFeedbackRH))
 end
 
 local function updateHapticFeedback(enabled)

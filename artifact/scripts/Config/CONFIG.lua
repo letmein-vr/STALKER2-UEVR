@@ -11,11 +11,26 @@ Config = {
 	dominantHand = 1,
 	sittingExperience = false,
 	recoil = true,
+	gunKick = true, -- the drawn gun alone kicks with each shot (stalker2/gun_kick.lua); not used while recoil is on
+	aimedShots = true, -- the weapon's aimed spread for every shot and no gamepad aim assist (stalker2/aimed_shots.lua + plugin)
+	gunAlign = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, -- every gun's place in the hand: forward, right, up (cm), pitch, yaw, roll (stalker2/gun_align.lua); one gun's own: weaponProfiles[name].align
+	handInteract = true, -- things are used by the hand that touches them (stalker2/hand_interact.lua + plugin)
+	handInteractReach = 20.0, -- how near the hand must be, cm
+	handInteractLook = true, -- with no hand near anything, looking at things works as before
+	easyUnseenPeople = true, -- people nobody can see update less often (stalker2/unseen_people.lua)
 	hapticFeedback = true,
 	twoHandedAiming = true,
 	twoHandGameLeftGrip = true, -- two-handing: left hand on the game's own measured grip, game fingers (stalker2/game_left_grip.lua)
 	manualBolt = true, -- Three-Line rifle: the left hand works the bolt (stalker2/manual_bolt.lua); needs ptmShellByShell
 	manualBoltCycle = true, -- ... and does so after every shot
+	fitPartsByHand = true, -- a silencer / sight / under-barrel launcher picked in the selector is fitted by the left hand (stalker2/fit_parts.lua)
+	fitPartsRadius = 6.0, -- how near its place it has to be, cm (launchers: + 2)
+	fitPartsSightRadius = 3.0, -- ... a sight
+	fitPartsTurn = 120, -- how far a silencer is turned on, degrees
+	fireSwitchByHand = true, -- the fire mode switch on the gun is worked by the left hand (stalker2/fire_switch.lua)
+	fireSwitchRadius = 6.5, -- how near the fingers have to be to its lever, cm
+	fireSwitchAlong = 0.0, -- the pinch: farther out on the lever, cm
+	fireSwitchOut = 0.0, -- ... farther away from the gun's side, cm
 	manualShotgunPump = true, -- pump shotguns: pump by hand after each shot (stalker2/manual_pump.lua)
 	handsMode = 1,  -- 1 = glove hands, 2 = IK arms (scripts/hands.lua, libs/ik.lua + data/ik_parameters.json)
     -- Virtual Stock
@@ -173,6 +188,7 @@ Config = {
         keyPrimer = "0x87",    -- luakey name of the primer: VK_F24, bound to nothing
         keyRetry = true,       -- weapon-slot keys: press once more if the equipped weapon did not change
         keyQuietSticks = true, -- zero sticks/triggers while a gesture key is delivered, so moving doesn't flip the game back to gamepad mode and eat the key
+        directEquip = true,    -- gestures and VR wheel: the game's own input actions instead of keys, so running goes on (stalker2/input_actions.lua)
     },
 
     pickupItemGrabRadius = 15.0,          -- Sphere radius around left hand for picking up items
@@ -289,6 +305,7 @@ Config = {
             detector = { enabled = true, location = { 0.0, 0.0, 0.0 }, rotation = { 0.0, 0.0, 0.0 }, scale = 1.0 },
             grenade  = { enabled = true, location = { 0.0, -4.0, 4.0 }, rotation = { 0.0, 0.0, 0.0 }, scale = 1.0 },
             bolt     = { enabled = true, location = { 0.0, 5.0, -6.0 }, rotation = { 0.0, 0.0, 0.0 }, scale = 1.0 },
+            knife    = { enabled = true, location = { 10.0, 2.0, 2.0 }, rotation = { 180.0, 0.0, 0.0 }, scale = 1.0 },
             -- manual reload belt pouch (left hip); placement kept per ammo type in byType.<mag|shell|speedloader|rocket>
             ammo     = { enabled = true, location = { 0.0, 0.0, 0.0 }, rotation = { 0.0, 0.0, 0.0 }, scale = 1.0 },
         },

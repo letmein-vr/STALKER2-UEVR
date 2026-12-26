@@ -829,7 +829,7 @@ local function buildRing(d)
     local side = {}
     for _, s in ipairs(d.view.side or {}) do side[s.key] = s end
     local SIDE = {
-        { key = "flashlight", label = "Flashlight", action = { mode = "after", key = "L" } },
+        { key = "flashlight", label = "Flashlight", action = { mode = "flashlight" } },
         { key = "nvg",        label = "Night vision", action = { mode = "inwheel", fn = "UIItemSelectorNightVisionGoggles" } },
         { key = "detector",   label = "Detector", action = { mode = "after", key = "7" } },
         { key = "binoculars", label = "Binoculars", action = { mode = "inwheel", fn = "UIItemSelectorBinoculars" } },
@@ -960,6 +960,8 @@ local function performAfterClose(entry)
     elseif action.mode == "after" then
         log(entry.label .. ": key " .. action.key)
         gestureKeys.sendKey(action.key)
+    elseif action.mode == "flashlight" then
+        gestureKeys.toggleFlashlight()
     end
 end
 

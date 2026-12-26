@@ -114,8 +114,10 @@ set(CMKR_TARGET stalker2_uevr)
 set(stalker2_uevr_SOURCES "")
 
 list(APPEND stalker2_uevr_SOURCES
+	"src/HandReach.cpp"
 	"src/Plugin.cpp"
 	"src/uevr/API.h"
+	"src/HandReach.hpp"
 	"src/Plugin.hpp"
 	"src/uevr/API.hpp"
 	"src/uevr/Plugin.hpp"

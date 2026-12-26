@@ -6,3 +6,4 @@ r.SceneColorFringe.Max 0
 r.Tonemapper.GrainQuantization 0
 r.Refraction.Blur.TemporalAA 0
 r.Lumen.Reflections.MaxRoughnessToTrace 0
+r.GPUScene.ParallelUpdate 1

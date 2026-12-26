@@ -5,6 +5,7 @@
 
 local GestureBase = require("gestures.gesturebase")
 local motionControllers = require("gestures.motioncontrollergestures")
+local GripGesture = require("stalker2.gripgesture")
 
 -- GripGesture: Base class for grip-based gestures
 local TwoHandedAimGesture = GestureBase:new({
@@ -73,6 +74,8 @@ local function isTwoHandingDisabledForEquippedWeapon()
 end
 
 function TwoHandedAimGesture:EvaluateInternal(context)
+    -- the off hand is at the fore-end: its squeeze is for the gun, not for a door behind it (stalker2/hand_interact.lua)
+    if self.zone.isActive then GripGesture.noteZone(self.leftGripGesture) end
     -- Nothing to decide unless the left grip is held - keeps the weapon lookup below off the
     -- idle path entirely.
     if not self.leftGripGesture.isActive then

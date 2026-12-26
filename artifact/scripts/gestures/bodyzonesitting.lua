@@ -90,15 +90,16 @@ local rightHipZoneLH = ZonedGestures.BodyZoneGesture:new({
     maxZ = -60
 })
 
+-- the knife: clear of the middle of the body, where the right hand often is with a gun
 local leftHipZoneRH = ZonedGestures.BodyZoneGesture:new({
     name = "Left Hip Zone (RH)",
     locationGesture = LocationGestures.RightHand,
-    minX = -10,
-    maxX = 30,
-    minY = -30,
-    maxY = 5,
-    minZ = -100,
-    maxZ = -50
+    minX = -20,
+    maxX = 15,
+    minY = -46,
+    maxY = -11,
+    minZ = -97,
+    maxZ = -47
 })
 
 local leftHipZoneLH = ZonedGestures.BodyZoneGesture:new({

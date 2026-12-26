@@ -1,6 +1,8 @@
+#include <cstring>
 #include <iostream>
 
 #include "Plugin.hpp"
+#include "HandReach.hpp"
 #include "glm/fwd.hpp"
 #include "utility/Module.hpp"
 #include "utility/Scan.hpp"
@@ -216,6 +218,15 @@ void Stalker2VR::on_initialize() {
 
 void Stalker2VR::on_pre_engine_tick(API::UGameEngine* engine, float delta) {
     m_game_thread_id.store(GetCurrentThreadId()); // for the aim hook's thread check
+    if(!m_ready_told) { // The scripts send their settings again (Reload plugins).
+        m_ready_told = true;
+        API::get()->dispatch_lua_event("Stalker2.PluginReady", "");
+    }
+    hand_reach::on_tick();
+    if(!m_shot_aim_done && m_aim_function != 0 && ++m_shot_aim_wait >= SHOT_AIM_RETRY_TICKS) {
+        m_shot_aim_wait = 0;
+        hook_shot_aim();
+    }
 
     // Only runs until the aim hook is placed (normally it already is, from on_initialize).
     if(m_aim_hook_done || ++m_aim_retry_ticks < AIM_RETRY_INTERVAL_TICKS) return;
@@ -333,10 +344,108 @@ bool Stalker2VR::hook_aim() {
         PLUGIN_LOG_ONCE_ERROR("Failed to hook on_get_weapon_forward");
         return false;
     }
+    m_aim_function = *target;
     API::get()->log_info("Hooked get_weapon_origin at exe+0x%llX (found via %s)", (unsigned long long)(*target - (uintptr_t)utility::get_executable()), method);
     return true;
 }
 
 void Stalker2VR::hook() {
     hook_aim();
+    hook_scatter();
+    hand_reach::hook();
+}
+
+void Stalker2VR::on_custom_event(const char* event_name, const char* event_data) {
+    if(event_name == nullptr || event_data == nullptr) return;
+    if(std::strcmp(event_name, "Stalker2.AimedShots") == 0) { // stalker2/aimed_shots.lua
+        m_aimed_shots = event_data[0] != '0';
+        API::get()->log_info("[aim] Aimed spread and no aim assist: %s", m_aimed_shots ? "on" : "off");
+    } else if(std::strcmp(event_name, "Stalker2.Hands") == 0) { // stalker2/hand_interact.lua
+        hand_reach::on_hands(event_data);
+    }
+}
+
+// ---- Aimed shots ----
+// A gun held and pointed by hand is aimed. The game knows nothing of that: it aims by a button. Two things are put right, for
+// the player's own gun alone (both from optimumbox's STALKER2-UEVR fork):
+//   - its spread is the weapon's aimed one, not the one from the hip;
+//   - the gamepad's aim assist does not swing the shot onto somebody near the line.
+// The shot itself still starts at the muzzle and goes along the bore (on_get_weapon_forward).
+
+SDK::FTransform* Stalker2VR::on_get_shot_aim(void* actor, SDK::FTransform* out_transform, int8_t type) {
+    if(g_plugin->m_aimed_shots && actor == (void*)API::get()->get_local_pawn(0)) {
+        // As the original without its aim assist: the plain aim.
+        return ((get_weapon_forward_t*)g_plugin->m_aim_function)(actor, out_transform, type);
+    }
+    return g_plugin->m_original_on_get_shot_aim(actor, out_transform, type);
+}
+
+// The pawn's virtual function that gives a shot its aim: a short one that calls the plain aim's function (hooked above) and
+// then its aim assist component. Found in the player's own pawn, so it needs one.
+void Stalker2VR::hook_shot_aim() {
+    const auto pawn = API::get()->get_local_pawn(0);
+    if(pawn == nullptr) return;
+    const auto mod = (uintptr_t)utility::get_executable();
+    const auto table = *(uintptr_t**)pawn;
+    if(table == m_shot_aim_table) return; // Another kind of pawn (the main menu's), searched already.
+    m_shot_aim_table = table;
+    uintptr_t found = 0;
+    for(int i = 0; i < 700; ++i) {
+        const auto fn = table[i];
+        if(!is_function_start(fn)) continue; // Shared stubs without unwind data lie between them.
+        const auto end = mod + utility::find_function_entry(fn)->EndAddress;
+        if(end - fn > 0x100) continue;
+        for(auto ip = fn; ip < end;) {
+            const auto ix = utility::decode_one((uint8_t*)ip);
+            if(!ix) break;
+            if(ix->Instruction == ND_INS_CALLNR && get_direct_branch_target(*ix, ip) == m_aim_function) {
+                if(found != 0 && found != fn) { // Not the only one: a game patch changed something.
+                    m_shot_aim_done = true;
+                    API::get()->log_error("[aim] Two functions look like the shot's aim: aim assist left as it is");
+                    return;
+                }
+                found = fn;
+            }
+            ip += ix->Length;
+        }
+    }
+    if(found == 0) return;
+    m_shot_aim_done = true;
+    const auto id = API::get()->param()->functions->register_inline_hook((void*)found, (void*)&on_get_shot_aim, (void**)&m_original_on_get_shot_aim);
+    if(id == -1) API::get()->log_error("[aim] Failed to hook the shot's aim");
+    else API::get()->log_info("[aim] Hooked the shot's aim at exe+0x%llX", (unsigned long long)(found - mod));
+}
+
+namespace {
+    // In the player's pawn and in its weapon. The pattern below holds the first, the scan in hook_scatter the second.
+    constexpr size_t PAWN_WEAPON = 0x650, WEAPON_STATES = 0x250;
+    constexpr uint32_t STATE_AIMING = 0x2000;
+}
+
+// How far a shot may stray. kind 2: the player's guns.
+__m128 Stalker2VR::on_get_scatter(void* actor, int kind, void* state) {
+    const auto original = g_plugin->m_original_on_get_scatter;
+    if(kind != 2 || !g_plugin->m_aimed_shots || actor == nullptr || actor != (void*)API::get()->get_local_pawn(0)) return original(actor, kind, state);
+    const auto weapon = *(uint8_t**)((uint8_t*)actor + PAWN_WEAPON);
+    if(weapon == nullptr) return original(actor, kind, state);
+    auto& states = *(uint32_t*)(weapon + WEAPON_STATES);
+    if((states & STATE_AIMING) != 0) return original(actor, kind, state);
+    states |= STATE_AIMING;
+    const auto result = original(actor, kind, state);
+    states &= ~STATE_AIMING;
+    return result;
+}
+
+void Stalker2VR::hook_scatter() {
+    const auto exe = utility::get_executable();
+    const auto fn = utility::scan(exe, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC D8 00 00 00 44 0F 29 8C 24 C0 00 00 00 44 0F 29 84 24 B0 00 00 00 0F 29 BC 24 A0 00 00 00 0F 29 B4 24 90 00 00 00 4C 89 C6 48 8B 05 ? ? ? ? 48 31 E0 48 89 84 24 88 00 00 00 89 54 24 3C 48 8B 81 50 06 00 00");
+    // mov rcx, [weapon+0x250]; bt ecx, 13: the aiming state where on_get_scatter sets it.
+    const auto entry = fn ? utility::find_function_entry(*fn) : nullptr;
+    if(entry == nullptr || !utility::scan(*fn, entry->EndAddress - entry->BeginAddress, "48 8B 88 50 02 00 00 0F BA E1 0D")) {
+        API::get()->log_error("[aim] The scatter function was not found: shots keep the game's scatter");
+        return;
+    }
+    const auto id = API::get()->param()->functions->register_inline_hook((void*)*fn, (void*)&on_get_scatter, (void**)&m_original_on_get_scatter);
+    if(id == -1) API::get()->log_error("[aim] Failed to hook the scatter function");
+    else API::get()->log_info("[aim] Hooked the scatter function at exe+0x%llX", (unsigned long long)(*fn - (uintptr_t)exe));
 }

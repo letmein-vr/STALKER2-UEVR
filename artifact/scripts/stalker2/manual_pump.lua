@@ -34,6 +34,7 @@ local uevrUtils = require("libs/uevr_utils")
 local controllers = require("libs/controllers")
 local Config = require("Config.CONFIG") -- dot-form: see ptm_manual_reload.lua
 local gameState = require("stalker2.gamestate")
+local gunKick = require("stalker2.gun_kick")
 
 local M = {}
 
@@ -672,7 +673,7 @@ local function triggerPumpSounds(group)
 end
 
 local function replaySound(e)
-    if not isAlive(e.notify) or not isAlive(e.mesh) then return end
+    if not (e.fresh or isAlive(e.notify)) or not isAlive(e.mesh) then return end
     if eventRef == nil then
         eventRef = uevrUtils.get_struct_object("ScriptStruct /Script/Engine.AnimNotifyEventReference")
     end
@@ -697,7 +698,8 @@ end
 local notifyFilters = {}
 function M.addNotifyFilter(fn) table.insert(notifyFilters, fn) end
 
-function M.replayNotify(notify, mesh, anim) replaySound({ notify = notify, mesh = mesh, anim = anim }) end
+-- fresh = true: made a moment ago by the caller (not known to UObjectHook)
+function M.replayNotify(notify, mesh, anim, fresh) replaySound({ notify = notify, mesh = mesh, anim = anim, fresh = fresh }) end
 
 local function hookPumpSounds()
     if soundHooked then return end
@@ -819,6 +821,7 @@ end
 local function pullDistance(wm)
     local ctrl = controllers.getControllerLocation(Handed.Left)
     if ctrl == nil then return nil end
+    ctrl = gunKick.withGun(wm, ctrl) -- the gun kicking back is not the hand working the pump
     local dist = nil
     pcall(function()
         local l = wm:GetSocketLocation(fname(RECEIVER_JOINT))

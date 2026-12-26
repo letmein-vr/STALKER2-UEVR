@@ -99,10 +99,22 @@ function GripGesture:TrackSqueeze(now)
     return nil
 end
 
+-- Is the hand of this grip in a zone where a squeeze does something? (stalker2/hand_interact.lua leaves it alone there)
+local ZONE_SEEN_S = 0.15
+local zoneSeenAt = setmetatable({}, { __mode = "k" })
+function GripGesture.noteZone(gripAction)
+    zoneSeenAt[gripAction] = os.clock()
+end
+function GripGesture.inZone(gripAction)
+    local at = zoneSeenAt[gripAction]
+    return at ~= nil and os.clock() - at < ZONE_SEEN_S
+end
+
 function GripGesture:EvaluateInternal(context)
     local now = os.clock()
     if self.zone.isActive then
         self.zoneActiveAt = now
+        if self.executionCallBack ~= nil then GripGesture.noteZone(self.gripGesture) end
     end
     local squeeze = self:TrackSqueeze(now)
 

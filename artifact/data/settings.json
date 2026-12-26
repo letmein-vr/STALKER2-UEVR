@@ -1,4 +1,5 @@
 {
+    "aimedShots": true,
     "antiAliasingMethod": 2,
     "attachmentProfiles": {
         "WeaponAttachmentSK_gl01_ru_glaunch_1": {
@@ -475,7 +476,8 @@
             "T_inv_w_encourag_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp",
             "T_inv_w_kaimanov_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/pm/SK_pm.SK_pm",
             "T_inv_w_krivenko_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp",
-            "T_inv_w_m10_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/smg/m1000/SK_m1000.SK_m1000",
+            "T_inv_w_m10_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp",
+            "T_inv_w_modelspecial_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/rhino00000/SK_rhino00000.SK_rhino00000",
             "T_inv_w_pm_monolith_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/pm/SK_pm.SK_pm",
             "T_inv_w_rhino_body": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp"
         },
@@ -507,6 +509,9 @@
             "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/items/detector_veles/SK_detector_veles.SK_detector_veles": [
                 "MaterialInstanceConstant /Game/_Stalker_2/items/device/SM_dev_detector_veles/Materials/MI_dev_detector_veles.MI_dev_detector_veles",
                 "MaterialInstanceConstant /Game/_Stalker_2/items/device/SM_dev_detector_veles/Materials/MI_VelesScreen.MI_VelesScreen"
+            ],
+            "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/knifes/knife/SK_knife.SK_knife": [
+                "MaterialInstanceConstant /Game/_Stalker_2/weapons/knife/SK_gra_knife/Materials/MI_gra_knife.MI_gra_knife"
             ],
             "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/rhino00000/SK_rhino00000.SK_rhino00000": [
                 "MaterialInstanceConstant /Game/_Stalker_2/weapons/pistol/pt_rhino00000/MI_pt_rhino00000.MI_pt_rhino00000"
@@ -2536,9 +2541,23 @@
                     0.4779999852180481,
                     -2.069000005722046
                 ],
-                "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/grenades/F1/SK_F1.SK_F1",
+                "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/grenades/RGD5/SK_RGD5.SK_RGD5",
                 "rotation": [
                     0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": 1.0
+            },
+            "knife": {
+                "location": [
+                    10.0,
+                    2.0,
+                    2.0
+                ],
+                "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/knifes/knife/SK_knife.SK_knife",
+                "rotation": [
+                    180.0,
                     0.0,
                     0.0
                 ],
@@ -2853,17 +2872,27 @@
     "distanceFieldShadowing": false,
     "dominantHand": 1,
     "dynamicGIMethod": 0,
+    "easyUnseenPeople": true,
     "enableConversationFix": true,
     "enableManualReload": true,
     "eyeAdaptationFixed": false,
     "eyeAdaptationIgnoreMaterials": false,
     "fingerCurlTime": 0.15000000596046448,
+    "fireSwitchAlong": 0.0,
+    "fireSwitchByHand": true,
+    "fireSwitchOut": 1.0499999523162842,
+    "fireSwitchRadius": 6.5,
+    "fitPartsByHand": true,
+    "fitPartsRadius": 6.0,
+    "fitPartsSightRadius": 3.0,
+    "fitPartsTurn": 120,
     "flashlightForwardOffset": 17.0,
     "flashlightRightOffset": 0.0,
     "flashlightUpOffset": 41.0,
     "foliageDensity": 0.4440000057220459,
     "foliageLODScale": 3.0,
     "gestureTiming": {
+        "directEquip": true,
         "gripEarlyGrace": 0.3,
         "keyPrimeDelay": 0.15000000596046448,
         "keyPrimer": "0x87",
@@ -2891,8 +2920,20 @@
     },
     "globalDistanceField": false,
     "grassCullScale": 0.6000000238418579,
+    "gunAlign": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+    ],
+    "gunKick": true,
+    "handInteract": true,
+    "handInteractLook": true,
+    "handInteractReach": 20.0,
     "handTaperValue": 2.0,
-    "handsMode": 1,
+    "handsMode": 2,
     "hapticFeedback": true,
     "hideHUD": false,
     "ikFullBody": false,
@@ -3075,6 +3116,8 @@
     "magScaleZ": 0.3,
     "magSocket1": "tag_mag_01_socket",
     "magSocket2": "Magazine",
+    "manualBolt": true,
+    "manualBoltCycle": true,
     "manualShotgunPump": true,
     "montageAttachmentList": {
         "1": "MG_fp_bh_stash",
@@ -4982,16 +5025,17 @@
         ]
     },
     "ptmMagProxyLocation": [
-        -7.900000095367432,
-        -1.7999999523162842,
-        2.799999952316284
+        -8.300000190734863,
+        -0.8999999761581421,
+        5.699999809265137
     ],
     "ptmMagProxyRotation": [
-        -30.899999618530273,
-        175.8000030517578,
-        1.600000023841858
+        -29.700000762939453,
+        171.89999389648438,
+        0.699999988079071
     ],
     "ptmSeatPreviewHold": 0.531000018119812,
+    "ptmShellByShell": true,
     "ptmUseLearnedPoses": true,
     "rackGrabRadius": 11.557000160217285,
     "rackLearned": {
@@ -5486,9 +5530,9 @@
     "reflexEnabled": false,
     "refractionEnabled": true,
     "reloadHandLocation": [
-        -11.899999618530273,
-        3.299999952316284,
-        0.6000000238418579
+        -9.899999618530273,
+        3.799999952316284,
+        2.299999952316284
     ],
     "reloadHandPose": {
         "jnt_l_hand_index_01": [
@@ -5568,9 +5612,9 @@
         ]
     },
     "reloadHandRotation": [
-        -131.1999969482422,
-        -24.899999618530273,
-        156.0
+        -16.899999618530273,
+        133.5,
+        -1.399999976158142
     ],
     "reloadSocketName": "jnt_l_hand",
     "scopeActivationDistance": 32.60900115966797,
@@ -5761,7 +5805,7 @@
             "pipDotOffsetX": -11.0,
             "pipDotOffsetY": 2.069999933242798,
             "pipDotOffsetZ": 5.300000190734863,
-            "scopeBrightness": 1.0,
+            "scopeBrightness": 0.40203235928836234,
             "scopeExposureBias": 0.0,
             "scopeMagnifier": 1.5,
             "scopeOffset": 0.0010000000474974513,
@@ -5849,6 +5893,10 @@
     "ssfsEnabled": false,
     "ssrQuality": 0,
     "supportHandBlendTime": 0.17000000178813934,
+    "swapSpeed": {
+        "animRate": 6.0,
+        "enabled": true
+    },
     "swapXandB": true,
     "taaSmearingFixEnabled": false,
     "temporalUpsampling": false,
@@ -6053,23 +6101,23 @@
     "waterReflections": false,
     "waterRefraction": false,
     "weaponHandLocation": [
-        8.899999618530273,
+        9.0,
         -0.10000000149011612,
-        -5.099999904632568
+        -4.199999809265137
     ],
     "weaponHandRotation": [
-        2.5999999046325684,
-        0.6000000238418579,
-        -167.60000610351563
+        1.899999976158142,
+        -0.8999999761581421,
+        187.10000610351563
     ],
     "weaponModCleanupDelay": 1.1959999799728394,
     "weaponModMeshOffset": {
-        "X": -4.5,
-        "Y": 3.0,
-        "Z": -4.699999809265137
+        "X": -2.5,
+        "Y": 3.5999999046325684,
+        "Z": -13.600000381469727
     },
     "weaponModMeshRotation": {
-        "Pitch": 5.199999809265137,
+        "Pitch": 86.80000305175781,
         "Roll": 0.0,
         "Yaw": -3.799999952316284
     },
@@ -8017,7 +8065,7 @@
             },
             "ptmFinishRate": 230.0,
             "ptmMagProxyLocation": [
-                -11.100000381469727,
+                -10.199999809265137,
                 -1.7999999523162842,
                 4.099999904632568
             ],
@@ -14721,14 +14769,14 @@
             },
             "ptmFinishRate": 310.0,
             "ptmMagProxyLocation": [
-                -9.0,
-                -2.5999999046325684,
-                2.200000047683716
+                2.9000000953674316,
+                15.600000381469727,
+                -1.0
             ],
             "ptmMagProxyRotation": [
                 -35.0,
-                -22.200000762939453,
-                28.799999237060547
+                0.0,
+                10.0
             ],
             "reloadLocation": [
                 9.699999809265137,

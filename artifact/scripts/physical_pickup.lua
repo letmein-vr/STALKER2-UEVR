@@ -1697,7 +1697,7 @@ local function tick()
             releaseIsIntentional = true
             doRelease()
         end
-    elseif gripDown and handLoc ~= nil then
+    elseif gripDown and handLoc ~= nil and not (_G.handInteractTakesLeftGrip ~= nil and _G.handInteractTakesLeftGrip()) then
         -- One engine sphere-overlap on the single frame grip is pressed.
         -- Item containers take priority over world physics props.
         local target, isProp = findNearbyGrabbable(handLoc)

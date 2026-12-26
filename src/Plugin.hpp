@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <xmmintrin.h>
 
 #include <atomic>
 #include <memory>
@@ -43,8 +44,10 @@ public:
 
     void on_initialize() override;
     void on_pre_engine_tick(uevr::API::UGameEngine* engine, float delta) override;
+    void on_custom_event(const char* event_name, const char* event_data) override;
 private:
     static SDK::FTransform *on_get_weapon_forward(void *actor, SDK::FTransform *out_transform, int8_t type);
+    using get_weapon_forward_t = decltype(Stalker2VR::on_get_weapon_forward);
 
     // Aim hook: the pawn's WeaponInHands component, cached per pawn (see get_cached_weapon_in_hands).
     uevr::API::UObject* get_cached_weapon_in_hands();
@@ -67,8 +70,23 @@ private:
     int m_aim_retry_ticks{0};
     int m_aim_resolve_attempts{0};
 
+    // Aimed spread and no aim assist for the player's shots (see "Aimed shots" in Plugin.cpp).
+    static SDK::FTransform* on_get_shot_aim(void* actor, SDK::FTransform* out_transform, int8_t type);
+    static __m128 on_get_scatter(void* actor, int kind, void* state);
+    void hook_shot_aim();
+    void hook_scatter();
+    static constexpr int SHOT_AIM_RETRY_TICKS = 60;
+    std::atomic<bool> m_aimed_shots{true};
+    uintptr_t m_aim_function{};
+    bool m_shot_aim_done{false};
+    int m_shot_aim_wait{0};
+    void* m_shot_aim_table{}; // the kind of pawn that was searched last, without a result
+    bool m_ready_told{false};
+    get_weapon_forward_t* m_original_on_get_shot_aim{};
+    using get_scatter_t = decltype(Stalker2VR::on_get_scatter);
+    get_scatter_t* m_original_on_get_scatter{};
+
     int32_t m_on_get_weapon_forward_hook_id{};
-    using get_weapon_forward_t = decltype(Stalker2VR::on_get_weapon_forward);
     get_weapon_forward_t* m_original_on_get_weapon_forward{};
 
     

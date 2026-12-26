@@ -10,7 +10,7 @@ local activeComponents = {}
 local autoHandleInput = true
 local disableAnimations = false --used during hand configuration to prevent loaded animation from interfering
 local inputLocked = {} -- per-hand lock for the input-driven lerps, see M.setInputLocked
-local heldInput = {} -- per-hand {grip, trigger, thumb} last seen by handleInputForHands (non-holding hands only)
+local heldInput = {} -- per-hand {grip, trigger, thumb} last seen by handleInputForHands
 local thumbLerpSuppressed = {} -- per-hand, see M.setThumbLerpSuppressed
 
 
@@ -171,9 +171,19 @@ function M.updateAnimationState(hand)
 		if isHoldingAttachment then
 			forEachUniqueTarget(function(target)
 				local handStr = hand == Handed.Left and "left" or "right"
-				animation.resetAnimation(handStr.."_"..target, handStr.."_grip_weapon" .. attachmentExtension, true) --forces an update regardless of current state
-				animation.resetAnimation(handStr.."_"..target, handStr.."_trigger_weapon" .. attachmentExtension, true) --forces an update regardless of current state
-				animation.pose(handStr .. "_" .. target, "grip_" .. handStr .. "_weapon" .. attachmentExtension)
+				local animID = handStr .. "_" .. target
+				animation.pose(animID, "grip_" .. handStr .. "_weapon" .. attachmentExtension)
+				-- The weapon pose is grip "on" + trigger "off". This used to mark both input states as "pressed" to force
+				-- an update; with the trigger released the next input poll then ran the trigger lerp from "on" back to
+				-- "off", so the index finger showed curled for a moment after every refresh (whenever a montage ends:
+				-- parts put on / taken off, shots). Port of the OW2 / Hellraiser fix, 2026-12-26.
+				-- Show what is really held, without a lerp, and keep the input states in step with what is shown.
+				-- A hand whose input is locked shows the plain weapon pose.
+				local held = (not inputLocked[hand]) and heldInput[hand] or {}
+				local triggerName = handStr .. "_trigger_weapon" .. attachmentExtension
+				if held.trigger then animation.animate(animID, triggerName, "on") end
+				animation.resetAnimation(animID, triggerName, held.trigger == true)
+				animation.resetAnimation(animID, handStr .. "_grip_weapon" .. attachmentExtension, held.grip == true)
 			end)
 		else
 			forEachUniqueTarget(function(target)
@@ -238,6 +248,7 @@ function M.handleInputForHands(state, rightAttachment, leftAttachment, overrideT
 				animation.updateAnimation(handStr.."_"..target, handStr.."_trigger_weapon" .. attachmentExtension, weaponHandTriggerValue > 100, {duration=animDuration})
 				local isButtonPressed = uevrUtils.isButtonPressed(state, hand == Handed.Right and XINPUT_GAMEPAD_RIGHT_SHOULDER or XINPUT_GAMEPAD_LEFT_SHOULDER)
 				animation.updateAnimation(handStr.."_"..target, handStr.."_grip_weapon" .. attachmentExtension, isButtonPressed, {duration=animDuration})
+				heldInput[hand] = {grip = isButtonPressed, trigger = weaponHandTriggerValue > 100, thumb = false}
 			end
 			::next_hand::
 		end

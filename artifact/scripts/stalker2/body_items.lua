@@ -59,6 +59,8 @@ local M = {}
 --   grenade: the last type that was in the hand (F1 / RGD-5). Nothing tells how many are left, so it stays on the
 --            body after the last one is thrown.
 -- (A PDA slot was tried and dropped on request, 2026-10-12.)
+--   knife (2026-12-26): left hip, taken with the right hand; hangs handle up, in front of the reload pouch. There is
+--            only one, a whole mesh with its own material, so it shows without having been drawn first (mesh = ...).
 --   ammo (2026-10-17): external = the item is built by another module (ptm_manual_reload.lua: the belt pouch holding
 --            the next mag / shell / speedloader / rocket for a manual reload), see M.setProvider. Its placement is
 --            saved per ammo type (slots.ammo.byType.<mag|shell|speedloader|rocket>) - a rocket and a pistol mag do
@@ -68,9 +70,15 @@ local SLOTS = {
     { key = "detector", label = "Detector (right chest)", zone = "rightChestZoneLH", widget = "Detector" },
     { key = "grenade",  label = "Grenade (left chest)",   zone = "leftChestZoneRH",  location = { 0.0, -4.0, 4.0 } },
     { key = "bolt",     label = "Bolt (right chest)",     zone = "rightChestZoneRH", location = { 0.0, 5.0, -6.0 } },
+    { key = "knife",    label = "Knife (left hip)",       zone = "leftHipZoneRH",    location = { 10.0, 2.0, 2.0 },
+      rotation = { 180.0, 0.0, 0.0 }, rightHanded = true,
+      mesh = "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/knifes/knife/SK_knife.SK_knife" },
     { key = "ammo",     label = "Reload ammo pouch (left hip)", zone = "leftHipZoneLH", external = true },
 }
 M.SLOTS = SLOTS
+
+local SLOT_BY_KEY = {}
+for _, slot in ipairs(SLOTS) do SLOT_BY_KEY[slot.key] = slot end
 
 local LEARN_INTERVAL_S     = 0.5
 local INVENTORY_INTERVAL_S = 0.5
@@ -108,15 +116,13 @@ local function slotCfg(key)
     if type(s.location) ~= "table" then
         -- a slot added after settings.json was first written is not in the saved table: its default offset
         -- comes from SLOTS, not from Config/CONFIG.lua (the saved "slots" table replaces that one as a whole)
-        local default = { 0.0, 0.0, 0.0 }
-        for _, slot in ipairs(SLOTS) do
-            if slot.key == key and slot.location ~= nil then
-                default = { slot.location[1], slot.location[2], slot.location[3] }
-            end
-        end
-        s.location = default
+        local l = SLOT_BY_KEY[key] and SLOT_BY_KEY[key].location or { 0.0, 0.0, 0.0 }
+        s.location = { l[1], l[2], l[3] }
     end
-    if type(s.rotation) ~= "table" then s.rotation = { 0.0, 0.0, 0.0 } end
+    if type(s.rotation) ~= "table" then
+        local r = SLOT_BY_KEY[key] and SLOT_BY_KEY[key].rotation or { 0.0, 0.0, 0.0 }
+        s.rotation = { r[1], r[2], r[3] }
+    end
     if type(s.scale) ~= "number" then s.scale = 1.0 end
     return s
 end
@@ -177,6 +183,7 @@ local anchorPawnAddress = nil
 local items = {}            -- [slotKey] = { component, assetAddress, fovAt, shown }
 local assetCache = {}       -- [path] = true (exists) / false (could not be found or loaded this session); never the object
 local inHand = {}           -- [slotKey] = true while that slot's item is the one in the hand
+local asked = {}            -- [slotKey] = os.clock() until which it counts as taken: grabbed, not in the hand yet
 local nextLearnAt = 0
 local nextInventoryAt = 0
 local lastBuildAttempt = 0
@@ -275,6 +282,7 @@ local function wantedPath(key)
         return nil, "new item " .. s.icon .. " - draw it once"
     end
     if type(s.mesh) == "string" and s.mesh ~= "" then return s.mesh end
+    if SLOT_BY_KEY[key].mesh ~= nil then return SLOT_BY_KEY[key].mesh end
     return nil, "not seen yet - draw it once or open the inventory"
 end
 
@@ -456,6 +464,8 @@ local function learn()
             local name = string.lower(asset:get_fname():to_string())
             if string.find(name, "bolt", 1, true) ~= nil then
                 key = "bolt"
+            elseif string.find(name, "knife", 1, true) ~= nil then
+                key = "knife"
             elseif string.find(name, "sk_f1", 1, true) ~= nil or string.find(name, "sk_rgd", 1, true) ~= nil
                 or string.find(name, "grenade", 1, true) ~= nil then
                 key = "grenade"
@@ -481,6 +491,50 @@ local function learn()
         keepHeld(asset)
         remember("detector", asset, detector)
     end)
+end
+
+-- The copy goes the moment its item is grabbed (or picked on the wheel), not once the game has put it in the hand: that
+-- takes the old weapon's animation first. Back after ASKED_S if the game did not hand it over. (2026-12-26)
+local ASKED_S = 2.5
+local ASKED_BY_KEY = { ["1"] = "knife", ["2"] = "sidearm", ["3"] = "", ["4"] = "", ["5"] = "grenade", ["6"] = "bolt" }
+function M.onAsked(key)
+    key = tostring(key)
+    local slot = ASKED_BY_KEY[key]
+    if slot ~= nil then
+        for _, other in pairs(ASKED_BY_KEY) do asked[other] = nil end -- one main hand: only the last one asked for comes
+    elseif key == "7" then
+        slot = "detector"
+    end
+    -- the one in the hand already is being put away by this
+    if slot ~= nil and slot ~= "" and not inHand[slot] then asked[slot] = os.clock() + ASKED_S end
+end
+
+local function isTaken(key)
+    if inHand[key] then
+        asked[key] = nil
+        return true
+    end
+    local untilT = asked[key]
+    if untilT == nil then return false end
+    if os.clock() < untilT then return true end
+    asked[key] = nil
+    log(key .. ": asked for, not in the hand")
+    return false
+end
+
+-- Another item in the hand than on the last tick: learn() at once instead of at its next turn (two reads per tick)
+local lastHeld, lastDetector = nil, nil
+local function handsChanged()
+    local held = nil
+    pcall(function()
+        local weapon = gameState._frameWeapon
+        local asset = weapon and weapon.SkeletalMesh or nil
+        held = asset and asset:get_address() or nil
+    end)
+    local detector = gameState.isDetectorEquipped == true
+    if held == lastHeld and detector == lastDetector then return false end
+    lastHeld, lastDetector = held, detector
+    return true
 end
 
 -- ---------------------------------------------------------------------------------------
@@ -867,7 +921,11 @@ local function updateLearned(pawn, slot)
     local key = slot.key
     local s = slotCfg(key)
     local path, note = nil, nil
-    if s.enabled ~= false then path, note = wantedPath(key) end
+    if slot.rightHanded and Config.dominantHand == Handed.Left then
+        note = "right-handed only" -- the left-handed preset takes it elsewhere
+    elseif s.enabled ~= false then
+        path, note = wantedPath(key)
+    end
     local exists = path ~= nil and loadAsset(path) ~= nil
     local item = items[key]
     if not exists then
@@ -893,7 +951,7 @@ local function updateLearned(pawn, slot)
     if item == nil then return end
     place(key, slot.zone, item)
     fixFOV(item)
-    local show = not inHand[key]
+    local show = not isTaken(key)
     setShown(item, show)
     if item.shortName == nil then item.shortName = string.match(path, "%.([^%.]+)$") or path end
     local shortName = item.shortName
@@ -968,7 +1026,7 @@ function M.update()
         wasInInventory = false
         M.holdBuilds()
     end
-    if now >= nextLearnAt then
+    if handsChanged() or now >= nextLearnAt then
         nextLearnAt = now + LEARN_INTERVAL_S
         learn()
         saveIfDirty()
@@ -1047,6 +1105,8 @@ end
 -- World references die with the level; never touch them afterwards, just forget them.
 function M.onLevelChange()
     forget()
+    asked = {}
+    lastHeld = nil
     assetCache = {}
     lastShownState = {}
     levelChangedAt = os.clock()
