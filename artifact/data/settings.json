@@ -2933,7 +2933,7 @@
     "handInteractLook": true,
     "handInteractReach": 20.0,
     "handTaperValue": 2.0,
-    "handsMode": 2,
+    "handsMode": 1,
     "hapticFeedback": true,
     "hideHUD": false,
     "ikFullBody": false,
@@ -14769,14 +14769,14 @@
             },
             "ptmFinishRate": 310.0,
             "ptmMagProxyLocation": [
-                2.9000000953674316,
-                15.600000381469727,
-                -1.0
+                -9.0,
+                -2.5999999046325684,
+                2.200000047683716
             ],
             "ptmMagProxyRotation": [
                 -35.0,
-                0.0,
-                10.0
+                -22.200000762939453,
+                28.799999237060547
             ],
             "reloadLocation": [
                 9.699999809265137,
