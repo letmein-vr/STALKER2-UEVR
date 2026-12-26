@@ -18,6 +18,7 @@ local ui = require("stalker2.vr_wheel_ui")
 local gestureKeys = require("stalker2.gesturekeys")
 local haptics = require("stalker2.haptics")
 local gameState = require("stalker2.gamestate")
+local assets = require("stalker2.assets")
 
 local M = {}
 
@@ -63,6 +64,11 @@ local function log(text)
     table.insert(logLines, string.format("%.3f %s", os.clock(), tostring(text)))
     while #logLines > LOG_LINES do table.remove(logLines, 1) end
     pcall(function() fs.write("vr_wheel_log.txt", table.concat(logLines, "\n") .. "\n") end)
+end
+
+-- how long an open takes, always in UEVR's log.txt (one line each)
+local function timing(text)
+    pcall(function() uevr.params.functions.log_info("[VR wheel] " .. text) end)
 end
 
 -- ---------------------------------------------------------------------------------------
@@ -358,6 +364,11 @@ local function findBlur()
     if alive(blur) then return blur end
     blur = nil
     if os.clock() < nextBlurLookupAt then return nil end
+    -- not in memory yet, and known without a search: ask again soon
+    if blurViewClass == nil and assets.isLoaded(BLUR_VIEW_CLASS) == false then
+        nextBlurLookupAt = os.clock() + 0.1
+        return nil
+    end
     -- a class / widget miss is retried at most every 2 s (a /Game class lookup miss costs ~400 ms)
     nextBlurLookupAt = os.clock() + 2.0
     if WidgetBlueprintLibrary == nil then return nil end
@@ -1209,8 +1220,10 @@ function M.update()
 
     if readAt ~= nil and now >= readAt then
         readAt = nil
+        local ready = ui.isBuilt()
         local d = { view = readView(), quick = readQuickSlots(), pawn = readPawn() }
         lastData = d
+        local readDone = os.clock()
         if logEnabled() then logData(d) end
         if isEnabled() and lbDown then
             local ok, shown = pcall(showWheel, d)
@@ -1218,6 +1231,8 @@ function M.update()
             local okA, errA = pcall(openAnchor)
             if not okA then log("hand panel failed: " .. tostring(errA)) end
             if anchor == nil then log("no hand panel: ring only on the flat UI") end
+            timing(string.format("opened (%s): read %.0f ms, shown %.0f ms", ready and "built ahead" or "built now",
+                (readDone - now) * 1000, (os.clock() - readDone) * 1000))
         end
     end
 
@@ -1235,6 +1250,30 @@ function M.update()
 end
 
 function M.isOpen() return isOpen end
+
+-- The next step of what the first open needs, ahead of it (stalker2/prepare_ahead.lua). true: nothing left to do.
+local classesReady = false
+function M.prepare()
+    if not isEnabled() then return true end
+    if lbDown or isOpen or previewShown then return false end -- later
+    if not classesReady then
+        classesReady = true
+        if viewClass == nil then viewClass = uevrUtils.get_class("Class /Script/Stalker2.ItemSelectorView") end
+        if quickPanelClass == nil then quickPanelClass = uevrUtils.get_class("Class /Script/Stalker2.QuickPanel") end
+        if assets.isLoaded(BLUR_VIEW_CLASS) then blurViewClass = uevrUtils.get_class(BLUR_VIEW_CLASS) end
+        return false
+    end
+    if ui.isBuilt() then return true end
+    local done = ui.prepare(function()
+        local _, unit = wheelLayout()
+        return unit
+    end, M.ammoButton())
+    if done then
+        local built, missing = ui.isBuilt()
+        timing(built and ("built ahead, " .. missing .. " parts wait for the game's wheel") or "not built ahead")
+    end
+    return done
+end
 function M.getData() return lastData end
 
 -- level change / save load: never touch old references
@@ -1244,6 +1283,7 @@ function M.onLevelChange()
     blur = nil
     blurHidden = false
     blurViewClass = nil -- /Game class: may be freed with the level
+    classesReady = false
     isOpen = false
     readAt = nil
     opacityApplied = nil

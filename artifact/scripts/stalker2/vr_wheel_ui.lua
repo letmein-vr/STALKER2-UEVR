@@ -19,6 +19,7 @@
 
 local uevrUtils = require("libs/uevr_utils")
 local widgetModule = require("libs/widget")
+local assets = require("stalker2.assets")
 
 local M = {}
 
@@ -84,8 +85,8 @@ local COLOR_TEXT_FAINT = "#85857DFF"
 local NAME_SIZE, NAME_WIDTH = 21, 188 -- the hovered name shrinks to fit the disc
 
 -- Same host as the VR tutorial (W_Image_C: no Blueprint graph; style manager / default icon switched off).
-widgetModule.setHostWidgetClass(
-    "WidgetBlueprintGeneratedClass /Game/GameLite/FPS_Game/UIRemaster/CommonWidgets/W_Image.W_Image_C",
+local HOST_CLASS = "WidgetBlueprintGeneratedClass /Game/GameLite/FPS_Game/UIRemaster/CommonWidgets/W_Image.W_Image_C"
+widgetModule.setHostWidgetClass(HOST_CLASS,
     function(host)
         pcall(function() host.bEnableStyleManager = false end)
         pcall(function() host.bSetDefaultIcon = false end)
@@ -101,6 +102,15 @@ local entries = { inner = {}, outer = {} }
 local centreInfo = {}
 local hoveredRing, hoveredIndex = nil, nil
 local shown = false
+-- The picture is built in steps: ahead of the first open, one step per tick (M.prepare), or what is left of them at once
+-- when the wheel opens before that. Everything is thrown away again with the host (forget).
+local steps = nil         -- the steps left; nil = nothing begun, or finished
+local ahead = false       -- a step of M.prepare is running: use what is in memory, load nothing
+local waiting = {}        -- game textures / fonts that were not in memory then, filled in when the wheel opens
+local aheadFailed = false -- (until the next level)
+local slotAngles = { 60.0, 0.0, 300.0, 240.0, 180.0, 120.0 } -- the wedges built ahead: the angles seen last
+local fontObject, arcTexture, barTexture = nil, nil, nil -- fetched for each host; false = our picture cannot be read
+local buttonTextures = {} -- button pictures from the tutorial art, one per button name, loaded once per host
 
 local function alive(obj)
     if obj == nil then return false end
@@ -115,6 +125,9 @@ local function forget()
     centre = nil
     hoveredRing, hoveredIndex = nil, nil
     shown = false
+    steps, waiting = nil, {}
+    fontObject, arcTexture, barTexture = nil, nil, nil
+    buttonTextures = {}
 end
 
 -- ---------------------------------------------------------------------------------------
@@ -143,17 +156,13 @@ local function setText(part, text)
     if part.text ~= text then part:setText(text) end
 end
 
--- a game asset by path. Normally loaded already (hard references of the flat wheel); a missing one is loaded once.
--- getLoadedAsset's own return value is not reliable here (libs/collision.lua), so it is looked up again after it.
+-- a game asset by path. Normally loaded already (hard references of the flat wheel); a missing one is loaded once,
+-- but not ahead of the first open (the flat wheel brings them, and it may not be there yet).
 local missingAssets = {}
 local function gameAsset(path)
     if missingAssets[path] then return nil end
-    local found = nil
-    pcall(function() found = uevr.api:find_uobject(path) end)
-    if found == nil then
-        pcall(function() uevrUtils.getLoadedAsset(path) end)
-        pcall(function() found = uevr.api:find_uobject(path) end)
-    end
+    if ahead then return assets.quick() and assets.find(path) or nil end
+    local found = assets.load(path)
     if found == nil then
         missingAssets[path] = true -- a lookup miss is slow: don't repeat it (cleared on a level change)
         print("[VR wheel] game asset not found: " .. path)
@@ -178,9 +187,30 @@ local function addImage(texture, x, y, w, h, z, angle)
     return img
 end
 
-local fontObject = nil
+-- an image with one of the game's textures (visible = false: shown later, by whoever hides and shows it)
+local function addGameImage(path, x, y, w, h, z, angle, visible)
+    local texture = gameAsset(path)
+    local img = addImage(texture, x, y, w, h, z, angle)
+    if texture == nil then
+        waiting[#waiting + 1] = { img = img, path = path, w = w, h = h, visible = visible ~= false }
+    end
+    return img
+end
+
+-- a picture of ours; read again only for a new host
+local function ownTexture(texture, name)
+    if texture == nil then return widgetModule.loadTexture(name, "wheel/") or false end
+    return texture
+end
+
 local function applyFont(part, size, typeface)
     part.fontPx = size
+    if fontObject == nil then
+        fontObject = gameAsset(FONT)
+        if fontObject == nil and ahead then
+            waiting[#waiting + 1] = { text = part, size = size, typeface = typeface }
+        end
+    end
     pcall(function()
         local font = part.textBlock.Font or part.textBlock.font
         local points = math.max(1, math.floor(size * unit * 0.75 + 0.5)) -- slate font sizes are points (96 / 72)
@@ -200,6 +230,20 @@ local function addText(x, y, size, color, typeface)
     part:addToWidget(host, { align = widgetModule.Text.ALIGN.CENTER, offset = offset(x, y), zOrder = Z_TEXT })
     applyFont(part, size, typeface)
     return part
+end
+
+-- what was not in memory when it was built ahead: the flat wheel is open by now and has brought it
+local function fillWaiting()
+    local list = waiting
+    waiting = {}
+    for _, e in ipairs(list) do
+        if e.text ~= nil then
+            applyFont(e.text, e.size, e.typeface)
+        elseif e.img:setTextureObject(gameAsset(e.path)) then
+            e.img:setSize(uevrUtils.vector2D(e.w * unit, e.h * unit))
+            if e.visible then e.img:setVisible(true) end
+        end
+    end
 end
 
 -- a game item icon: its texture gives the aspect, the game's own icon MID draws it (as the flat wheel / HUD do)
@@ -229,66 +273,71 @@ end
 -- ---------------------------------------------------------------------------------------
 -- The wheel
 -- ---------------------------------------------------------------------------------------
-local arcTexture, barTexture = nil, nil -- imported for each host
+local function keyOf(angles)
+    local key = {}
+    for i, angle in ipairs(angles) do key[i] = string.format("%.1f", angle) end
+    return table.concat(key, ",")
+end
+
+local function buildWedge(i, angle)
+    local a = math.rad(angle)
+    local sx, sy = math.sin(a), -math.cos(a)
+    local ix, iy = sx * SLOT_ICON_RADIUS, sy * SLOT_ICON_RADIUS
+    local w = {}
+    w.bg = addGameImage(TEX_WEDGE, sx * WEDGE_RADIUS, sy * WEDGE_RADIUS, WEDGE_SIZE, WEDGE_SIZE, Z_PLATE, angle)
+    arcTexture = ownTexture(arcTexture, "arc.png")
+    w.arc = addImage(arcTexture or nil, sx * ARC_RADIUS, sy * ARC_RADIUS, ARC_W, ARC_H, Z_ARC, angle)
+    w.icon = addImage(nil, ix, iy, 64, 64, Z_ICON)
+    w.text = addText(ix, iy + (sy > 0.1 and SLOT_TEXT_OFFSET or -SLOT_TEXT_OFFSET), 20, COLOR_TEXT)
+    wedges[i] = w
+end
 
 local function buildWedges(list)
-    local key = {}
-    for i, e in ipairs(list) do key[i] = tostring(e.angle) end
-    key = table.concat(key, ",")
+    local angles = {}
+    for i, e in ipairs(list) do angles[i] = e.angle end
+    if #angles > 0 then slotAngles = angles end
+    local key = keyOf(angles)
     if key == wedgeKey then return end
     for _, w in ipairs(wedges) do
         for _, part in pairs(w) do pcall(function() part:remove() end) end
     end
     wedges, wedgeKey = {}, key
-    local wedgeTexture = gameAsset(TEX_WEDGE)
-    for i, e in ipairs(list) do
-        local a = math.rad(e.angle)
-        local sx, sy = math.sin(a), -math.cos(a)
-        local ix, iy = sx * SLOT_ICON_RADIUS, sy * SLOT_ICON_RADIUS
-        local w = {}
-        w.bg = addImage(wedgeTexture, sx * WEDGE_RADIUS, sy * WEDGE_RADIUS, WEDGE_SIZE, WEDGE_SIZE, Z_PLATE, e.angle)
-        w.arc = addImage(arcTexture, sx * ARC_RADIUS, sy * ARC_RADIUS, ARC_W, ARC_H, Z_ARC, e.angle)
-        w.icon = addImage(nil, ix, iy, 64, 64, Z_ICON)
-        w.text = addText(ix, iy + (sy > 0.1 and SLOT_TEXT_OFFSET or -SLOT_TEXT_OFFSET), 20, COLOR_TEXT)
-        wedges[i] = w
-    end
+    for i, angle in ipairs(angles) do buildWedge(i, angle) end
 end
 
-local function buildPlates()
-    local plain, on, guitar, glow = gameAsset(TEX_PLATE), gameAsset(TEX_PLATE_ON), gameAsset(TEX_GUITAR), gameAsset(TEX_GLOW)
-    for key, p in pairs(PLATES) do
-        local w, h = p.w or PLATE_W, p.h or PLATE_H
-        local part = { plain = key == "guitar" and guitar or plain, on = key ~= "guitar" and on or nil, isOn = false }
-        part.bg = addImage(part.plain, p.x, p.y, w, h, Z_PLATE)
-        -- the plate's rough end points away from the wheel: the texture has it on the left
-        if p.x > 0 and part.bg.image ~= nil then
-            pcall(function() part.bg.image:SetRenderScale(uevrUtils.vector2D(-1, 1)) end)
-        end
-        part.glow = addImage(glow, p.x, p.y + h * 0.5 - GLOW_H * 0.5 - 4, w * 0.88, GLOW_H, Z_ARC)
-        setColor(part.glow, COLOR_ARC_HOVER)
-        part.glow:setVisible(false)
-        part.bar = addImage(barTexture, p.x, p.y + h * 0.5 - BAR_H * 0.5 - 1, BAR_W * w / PLATE_W, BAR_H, Z_ARC + 1)
-        setColor(part.bar, COLOR_ARC_HOVER)
-        part.bar:setVisible(false)
-        part.icon = addImage(nil, p.x, p.y, 64, 64, Z_ICON)
-        if string.find(key, "quick", 1, true) == 1 then
-            part.icon:setLayout({ align = widgetModule.Image.ALIGN.CENTER, offset = offset(p.x - 22, p.y), zOrder = Z_ICON })
-            part.text = addText(p.x + 38, p.y, 20, COLOR_TEXT)
-        end
-        plates[key] = part
+local function buildPlate(key, p)
+    local w, h = p.w or PLATE_W, p.h or PLATE_H
+    -- the pictures by path: nothing holds the one that is not shown
+    local part = { plain = key == "guitar" and TEX_GUITAR or TEX_PLATE, on = key ~= "guitar" and TEX_PLATE_ON or nil, isOn = false }
+    part.bg = addGameImage(part.plain, p.x, p.y, w, h, Z_PLATE)
+    -- the plate's rough end points away from the wheel: the texture has it on the left
+    if p.x > 0 and part.bg.image ~= nil then
+        pcall(function() part.bg.image:SetRenderScale(uevrUtils.vector2D(-1, 1)) end)
     end
+    part.glow = addGameImage(TEX_GLOW, p.x, p.y + h * 0.5 - GLOW_H * 0.5 - 4, w * 0.88, GLOW_H, Z_ARC, nil, false)
+    setColor(part.glow, COLOR_ARC_HOVER)
+    part.glow:setVisible(false)
+    barTexture = ownTexture(barTexture, "bar.png")
+    part.bar = addImage(barTexture or nil, p.x, p.y + h * 0.5 - BAR_H * 0.5 - 1, BAR_W * w / PLATE_W, BAR_H, Z_ARC + 1)
+    setColor(part.bar, COLOR_ARC_HOVER)
+    part.bar:setVisible(false)
+    part.icon = addImage(nil, p.x, p.y, 64, 64, Z_ICON)
+    if string.find(key, "quick", 1, true) == 1 then
+        part.icon:setLayout({ align = widgetModule.Image.ALIGN.CENTER, offset = offset(p.x - 22, p.y), zOrder = Z_ICON })
+        part.text = addText(p.x + 38, p.y, 20, COLOR_TEXT)
+    end
+    plates[key] = part
 end
 
--- button pictures from the tutorial art, one per button name, loaded once per host
-local buttonTextures = {}
 local function buttonTexture(name)
     if buttonTextures[name] == nil then buttonTextures[name] = widgetModule.loadTexture("btn_" .. name .. ".png", "tutorial/buttons/") end
     return buttonTextures[name]
 end
 
 -- the ammo / grenade-type button follows the X <-> B swap option (centreInfo.ammoButton from vr_wheel.lua)
+local function ammoButtonName() return centreInfo.ammoButton == "X" and "X" or "B" end
 local function setAmmoButton(part)
-    local tex = buttonTexture(centreInfo.ammoButton == "X" and "X" or "B")
+    local tex = buttonTexture(ammoButtonName())
     if tex ~= nil and part.texture ~= tex then
         local size = part.drawSize
         part:setTextureObject(tex)
@@ -296,44 +345,84 @@ local function setAmmoButton(part)
     end
 end
 
-local function buildCentre()
-    buttonTextures = {} -- a new host: import the pictures again
-    centre = {}
-    centre.bg = addImage(gameAsset(TEX_CENTRE), 0, 0, CENTRE_SIZE, CENTRE_SIZE, Z_ARC)
-    centre.name = addText(0, -74, NAME_SIZE, COLOR_TEXT)
-    centre.calibre = addText(0, -45, 19, COLOR_TEXT_DIM)
-    centre.fire = addText(0, -24, 13, COLOR_TEXT_FAINT, "Medium")
-    local circle = gameAsset(TEX_SMALL_CIRCLE)
-    centre.gunOnly = {
-        addImage(circle, -47, 18, 54, 54, Z_ARC + 1),
-        addImage(circle, 47, 18, 54, 54, Z_ARC + 1),
-        addImage(widgetModule.loadTexture("btn_A.png", "tutorial/buttons/"), -47, 68, 30, 30, Z_ICON),
-        addImage(buttonTexture("B"), 47, 68, 30, 30, Z_ICON), -- the ammo button: X / B (applyCentreMode)
+-- the centre in steps; `centre` itself is set by the last one, when all of its parts are there
+local function centreSteps()
+    local c = {}
+    return {
+        function()
+            c.bg = addGameImage(TEX_CENTRE, 0, 0, CENTRE_SIZE, CENTRE_SIZE, Z_ARC)
+            c.name = addText(0, -74, NAME_SIZE, COLOR_TEXT)
+            c.calibre = addText(0, -45, 19, COLOR_TEXT_DIM)
+            c.fire = addText(0, -24, 13, COLOR_TEXT_FAINT, "Medium")
+        end,
+        function()
+            c.gunOnly = {
+                addGameImage(TEX_SMALL_CIRCLE, -47, 18, 54, 54, Z_ARC + 1, nil, false),
+                addGameImage(TEX_SMALL_CIRCLE, 47, 18, 54, 54, Z_ARC + 1, nil, false),
+                addImage(widgetModule.loadTexture("btn_A.png", "tutorial/buttons/"), -47, 68, 30, 30, Z_ICON),
+            }
+            c.fireIcon = addImage(nil, -47, 18, 32, 32, Z_ICON)
+        end,
+        function()
+            local button = buttonTexture(ammoButtonName())
+            c.gunOnly[4] = addImage(button, 47, 68, 30, 30, Z_ICON) -- the ammo button: X / B (applyCentreMode)
+            c.ammoIcon = addImage(nil, 47, 18, 48, 48, Z_ICON)
+            -- shown instead of the gun's fire / ammo while the grenade wedge is hovered: B swaps the grenade type
+            c.grenadeBtn = addImage(button, 0, 40, 36, 36, Z_ICON)
+            c.grenadeText = addText(0, 4, 15, COLOR_TEXT, "Medium")
+            c.grenadeBtn:setVisible(false)
+            centre = c
+        end,
     }
-    centre.fireIcon = addImage(nil, -47, 18, 32, 32, Z_ICON)
-    centre.ammoIcon = addImage(nil, 47, 18, 48, 48, Z_ICON)
-    -- shown instead of the gun's fire / ammo while the grenade wedge is hovered: B swaps the grenade type
-    centre.grenadeBtn = addImage(buttonTexture("B"), 0, 40, 36, 36, Z_ICON)
-    centre.grenadeText = addText(0, 4, 15, COLOR_TEXT, "Medium")
-    centre.grenadeBtn:setVisible(false)
+end
+
+local function begin(newUnit)
+    if alive(host) then pcall(function() host:RemoveFromParent() end) end
+    forget()
+    unit = newUnit
+    steps = {
+        function() uevrUtils.get_class(HOST_CLASS) end, -- (searched for once)
+        function()
+            host = widgetModule.createHostWidget()
+            if host == nil then error("no host widget") end
+            host:AddToViewport(Z_ORDER)
+            pcall(function() host:SetVisibility(VIS_COLLAPSED) end)
+            -- the host borrows a game widget class: keep libs/ui from treating it as that game widget
+            pcall(function() require("libs/ui").ignoreWidget(host) end)
+        end,
+    }
+    for key, p in pairs(PLATES) do steps[#steps + 1] = function() buildPlate(key, p) end end
+    for _, step in ipairs(centreSteps()) do steps[#steps + 1] = step end
+    local angles = slotAngles
+    for i, angle in ipairs(angles) do
+        steps[#steps + 1] = function()
+            buildWedge(i, angle)
+            if i == #angles then wedgeKey = keyOf(angles) end
+        end
+    end
+end
+
+local function runStep()
+    local step = table.remove(steps, 1)
+    if #steps == 0 then steps = nil end
+    step()
+end
+
+local function discard()
+    if alive(host) then pcall(function() host:RemoveFromParent() end) end
+    forget()
 end
 
 local function ensureWidget(newUnit)
-    if alive(host) and math.abs(newUnit - unit) < 0.001 then return true end
-    if alive(host) then pcall(function() host:RemoveFromParent() end) end -- the UI resolution changed
-    forget()
-    unit = newUnit
-    host = widgetModule.createHostWidget()
-    if host == nil then return false end
-    host:AddToViewport(Z_ORDER)
-    pcall(function() host:SetVisibility(VIS_COLLAPSED) end)
-    -- the host borrows a game widget class: keep libs/ui from treating it as that game widget
-    pcall(function() require("libs/ui").ignoreWidget(host) end)
-    fontObject = gameAsset(FONT)
-    arcTexture = widgetModule.loadTexture("arc.png", "wheel/")
-    barTexture = widgetModule.loadTexture("bar.png", "wheel/")
-    buildPlates()
-    buildCentre()
+    -- (a new one as well when the UI resolution changed)
+    if not alive(host) or math.abs(newUnit - unit) >= 0.001 then begin(newUnit) end
+    local ok, err = pcall(function() while steps ~= nil do runStep() end end)
+    if not ok then
+        discard() -- half a wheel: from the start the next time
+        print("[VR wheel] could not be built: " .. tostring(err))
+        return false
+    end
+    fillWaiting()
     return true
 end
 
@@ -359,7 +448,7 @@ local function styleEntry(ring, i)
         if on ~= part.isOn then
             part.isOn = on
             local size = part.bg.drawSize
-            part.bg:setTextureObject(on and part.on or part.plain)
+            part.bg:setTextureObject(gameAsset(on and part.on or part.plain))
             part.bg:setSize(size)
         end
         if part.text ~= nil then setColor(part.text, e.enabled and COLOR_TEXT or COLOR_TEXT_FAINT) end
@@ -412,6 +501,36 @@ function M.plateAngle(key)
     return p ~= nil and math.deg(math.atan(p.x, -p.y)) % 360 or nil
 end
 
+-- The next step of the picture, ahead of the first open (after a load, a pause). newUnit() = slate units per design unit,
+-- ammoButton = "X" / "B". true: nothing left to do.
+function M.prepare(newUnit, ammoButton)
+    if shown or aheadFailed then return true end
+    if steps == nil then
+        if host ~= nil then return true end -- all there (M.show checks that it still is)
+        if not assets.isLoaded(HOST_CLASS) then return true end -- (never with a search)
+        local u = newUnit()
+        if u == nil then return true end
+        centreInfo.ammoButton = ammoButton
+        begin(u)
+    elseif host ~= nil and not alive(host) then
+        forget()
+        return false
+    end
+    ahead = true
+    local ok, err = pcall(runStep)
+    ahead = false
+    if not ok then
+        aheadFailed = true
+        discard()
+        print("[VR wheel] not built ahead: " .. tostring(err))
+        return true
+    end
+    return steps == nil
+end
+
+-- built, and how many of the game's pictures are still to be filled in (for the log)
+function M.isBuilt() return host ~= nil and steps == nil, #waiting end
+
 -- the centre disc: { gun = bool, name, calibre, fire = texts, fireIcon / ammoIcon = { texture, material } }
 function M.setCentre(info)
     centreInfo = info or {}
@@ -424,6 +543,7 @@ end
 -- outer: { { sizeKey (= plate), texture, material, name, text (count), enabled, active }, ... }
 -- slateUnit: slate units per design unit
 function M.show(inner, outer, centreData, slateUnit)
+    centreInfo = centreData or {} -- (which ammo button to build)
     if not ensureWidget(slateUnit or unit) then return false end
     hoveredRing, hoveredIndex = nil, nil
     entries = { inner = inner or {}, outer = outer or {} }
@@ -497,20 +617,15 @@ function M.isShown() return shown end
 -- still alive while paused; the next open builds a fresh one.
 uevrUtils.registerGamePausedCallback(function(isPaused)
     if not isPaused then return end
-    if alive(host) then pcall(function() host:RemoveFromParent() end) end
-    forget()
+    discard()
 end)
 
 -- level change: widget.lua destroys its images itself; never touch the old host
 function M.onLevelChange()
-    missingAssets = {}
-    fontObject, arcTexture, barTexture = nil, nil, nil
+    missingAssets, aheadFailed = {}, false
     forget()
 end
 
-function M.destroy()
-    if alive(host) then pcall(function() host:RemoveFromParent() end) end
-    forget()
-end
+function M.destroy() discard() end
 
 return M

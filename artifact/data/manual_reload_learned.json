@@ -17688,6 +17688,122 @@
    "rig": "SK_m160",
    "version": 1
   },
+  "MG_fp_m16_reload_BuckGrenLaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -15.099,
+     19.343,
+     -5.108
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     87.039,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     -11.202,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     3.939,
+     27.185,
+     3.371
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     80.122,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     -12.135,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     0.887,
+     14.135,
+     0.48
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     25.782,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     20.774,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     5.225,
+     46.334,
+     11.954
+    ],
+    "jnt_l_hand_ring_02": [
+     4.034,
+     46.487,
+     5.465
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     -13.265,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -37.485,
+     26.254,
+     -79.88
+    ],
+    "jnt_l_hand_thumb_02": [
+     -0.036,
+     28.802,
+     0.003
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     29.264,
+     0.0
+    ]
+   },
+   "frames": 163,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.35686,
+      "x": 0.005572,
+      "y": 0.429954,
+      "z": -0.829323
+     },
+     "t": {
+      "x": -4.021,
+      "y": -4.009,
+      "z": -14.039
+     }
+    },
+    "gripT": 1.222,
+    "hand": "left",
+    "how": "loose",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_mag_full.SM_ar_m160_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.164,
+    "t1": 2.032,
+    "travel": 76.861
+   },
+   "montage": "MG_fp_m16_reload_BuckGrenLaunch",
+   "rig": "SK_m160",
+   "version": 1
+  },
   "MG_fp_m16_reload_large": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -17801,6 +17917,122 @@
     "travel": 9.254
    },
    "montage": "MG_fp_m16_reload_large",
+   "rig": "SK_m160",
+   "version": 1
+  },
+  "MG_fp_m16_reload_large_BuckGrenLaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     0.62,
+     3.488,
+     -1.54
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     30.21,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     41.098,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     8.256,
+     19.486,
+     -5.146
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     43.752,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     17.821,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     0.0,
+     13.796,
+     0.0
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.105,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.784,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     0.512,
+     16.57,
+     -10.513
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.454,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     5.973,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -43.596,
+     44.69,
+     -77.132
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     31.198,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     31.602,
+     0.0
+    ]
+   },
+   "frames": 178,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.137326,
+      "x": 0.301805,
+      "y": 0.017081,
+      "z": -0.943281
+     },
+     "t": {
+      "x": -3.024,
+      "y": -8.566,
+      "z": -10.493
+     }
+    },
+    "gripT": 2.257,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_bigmag_full.SM_ar_m160_bigmag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 2.003,
+    "t1": 2.544,
+    "travel": 8.984
+   },
+   "montage": "MG_fp_m16_reload_large_BuckGrenLaunch",
    "rig": "SK_m160",
    "version": 1
   },
@@ -17920,6 +18152,122 @@
    "rig": "SK_m160",
    "version": 1
   },
+  "MG_fp_m16_reload_large_tactical_BuckGrenLaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     0.62,
+     3.488,
+     -1.54
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     30.21,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     42.005,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     8.256,
+     19.486,
+     -5.146
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     43.752,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     17.821,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     0.0,
+     13.796,
+     0.0
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.105,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.796,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     0.512,
+     16.57,
+     -10.513
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.457,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     5.973,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -43.539,
+     44.473,
+     -76.537
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     31.615,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     32.019,
+     0.0
+    ]
+   },
+   "frames": 158,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.137247,
+      "x": 0.301855,
+      "y": 0.016999,
+      "z": -0.943357
+     },
+     "t": {
+      "x": -3.023,
+      "y": -8.572,
+      "z": -10.492
+     }
+    },
+    "gripT": 2.271,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_bigmag_full.SM_ar_m160_bigmag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.994,
+    "t1": 2.542,
+    "travel": 9.29
+   },
+   "montage": "MG_fp_m16_reload_large_tactical_BuckGrenLaunch",
+   "rig": "SK_m160",
+   "version": 1
+  },
   "MG_fp_m16_reload_tactical": {
    "fingers": {
     "jnt_l_hand_index_01": [
@@ -18033,6 +18381,122 @@
     "travel": 35.728
    },
    "montage": "MG_fp_m16_reload_tactical",
+   "rig": "SK_m160",
+   "version": 1
+  },
+  "MG_fp_m16_reload_tactical_BuckGrenLaunch": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -15.201,
+     28.834,
+     -4.979
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     83.319,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     -8.269,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     3.766,
+     28.528,
+     3.383
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     82.022,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     -10.085,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     0.0,
+     13.796,
+     0.0
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     24.127,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.796,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     4.829,
+     48.746,
+     12.349
+    ],
+    "jnt_l_hand_ring_02": [
+     4.341,
+     46.339,
+     5.838
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     -15.818,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -32.087,
+     26.606,
+     -78.126
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     25.864,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     25.359,
+     0.0
+    ]
+   },
+   "frames": 139,
+   "item": {
+    "bone": "jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": 0.356934,
+      "x": 0.005459,
+      "y": 0.429978,
+      "z": -0.829304
+     },
+     "t": {
+      "x": -4.011,
+      "y": -3.898,
+      "z": -14.043
+     }
+    },
+    "gripT": 1.328,
+    "hand": "left",
+    "how": "loose",
+    "mesh": "StaticMesh /Game/_Stalker_2/weapons/sturm_riffle/ar_m160/SM_ar_m160_mag_full.SM_ar_m160_mag_full",
+    "meshLoc": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "meshRot": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "t0": 1.171,
+    "t1": 2.038,
+    "travel": 76.563
+   },
+   "montage": "MG_fp_m16_reload_tactical_BuckGrenLaunch",
    "rig": "SK_m160",
    "version": 1
   },

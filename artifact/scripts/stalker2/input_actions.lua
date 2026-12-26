@@ -11,6 +11,7 @@
 -- is one press. The quickslots do: 1 and 3 a tap - a value for one tick is one as well - 2 and 4 a hold, which wants the
 -- value every tick for as long (M.hold, M.update).
 local uevrUtils = require("libs/uevr_utils")
+local assets = require("stalker2.assets")
 
 local M = {}
 
@@ -38,6 +39,7 @@ local subsystem, inject = nil, nil
 local actions = {}
 local notBefore = 0
 local held = nil -- { key, till, at }
+local skipped = {} -- [key]: not found ahead of its use (M.prepare)
 
 local function nameOf(key) return string.match(ACTIONS[key], "[^/]*$") end
 
@@ -51,7 +53,8 @@ local function exists(o)
     return ok and r == true
 end
 
-local function resolve(key)
+-- ahead = true: before it is needed, so never with a search
+local function resolve(key, ahead)
     if inject == nil then
         local interface = uevr.api:find_uobject("Class /Script/EnhancedInput.EnhancedInputSubsystemInterface")
         inject = interface ~= nil and interface:find_function("InjectInputVectorForAction") or nil
@@ -67,7 +70,9 @@ local function resolve(key)
         if not exists(subsystem) then return "no subsystem" end
     end
     if not exists(actions[key]) then
-        actions[key] = uevr.api:find_uobject(PATH .. ACTIONS[key] .. "." .. nameOf(key))
+        local path = PATH .. ACTIONS[key] .. "." .. nameOf(key)
+        actions[key] = assets.find(path)
+        if actions[key] == nil and not ahead then actions[key] = uevr.api:find_uobject(path) end
         if not exists(actions[key]) then return "no action " .. nameOf(key) end
     end
     return nil
@@ -114,8 +119,21 @@ function M.update()
     if not pcall(function() inject(subsystem, actions[held.key], uevrUtils.vector(1, 0, 0), {}, {}) end) then held = nil end
 end
 
+-- One action looked up ahead of its first use (stalker2/prepare_ahead.lua). true: nothing left to do.
+function M.prepare()
+    if not assets.quick() then return true end
+    for key in pairs(ACTIONS) do
+        if actions[key] == nil and not skipped[key] then
+            local ok, why = pcall(resolve, key, true)
+            if not ok or why ~= nil then skipped[key] = true end
+            return false
+        end
+    end
+    return true
+end
+
 function M.onLevelChange()
-    subsystem, actions, notBefore, held = nil, {}, 0, nil
+    subsystem, actions, notBefore, held, skipped = nil, {}, 0, nil, {}
 end
 
 return M

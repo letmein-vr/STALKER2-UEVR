@@ -27,6 +27,7 @@ local manualPump = require("stalker2.manual_pump") -- pump shotguns: pump by han
 local manualBolt = require("stalker2.manual_bolt") -- bolt-action rifles: the bolt worked by the left hand (driven by ptmReload)
 gameState.fitParts = require("stalker2.fit_parts") -- silencers / sights fitted by the left hand (a field: this file is near Lua's limit of locals)
 gameState.fireSwitch = require("stalker2.fire_switch") -- the gun's fire mode switch worked by the left hand
+gameState.prepareAhead = require("stalker2.prepare_ahead") -- the VR wheel's picture and first lookups, before they are needed
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
 local gunAlign = require("stalker2.gun_align") -- the gun moved / turned in the hand by the player (placed in Base/basic.lua)
 local handInteract = require("stalker2.hand_interact") -- things are used by the hand that touches them
@@ -40,6 +41,10 @@ local knifeMelee = require("stalker2.knife_melee") -- physical knife swings -> R
 local physicalThrow = require("stalker2.physical_throw") -- grenades / bolts: hold RT, swing, release
 local bodyItems = require("stalker2.body_items") -- equipped sidearm / detector shown at their body zones
 local vrWheel = require("stalker2.vr_wheel") -- VR selection wheel (phase 1: hidden vanilla wheel + data log)
+gameState.prepareJobs = {
+    { name = "VR wheel", step = vrWheel.prepare },
+    { name = "input actions", step = inputActions.prepare },
+}
 local zoneDebug = require("stalker2.zone_debug")
 -- Body gesture zone markers + live tuning. Loaded behind pcall with a stub fallback: it is a
 -- dev tool, so a fault in it must never stop Entry.lua (and with it the whole profile) loading.
@@ -1216,6 +1221,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             pcall(vrWheel.onLevelChange) -- and the vanilla wheel / quick panel widgets
             pcall(swapSpeed.onLevelChange) -- a swap cut short by the load
             pcall(inputActions.onLevelChange)
+            pcall(gameState.prepareAhead.onLevelChange)
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
             pcall(binoculars.onLevelChange) -- same: old-world lens discs/capture are gone with the pawn
             if binocularFingers then pcall(binocularFingers.onLevelChange) end
@@ -1274,6 +1280,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 pcall(bodyItems.update)
                 -- VR selection wheel: keep the vanilla wheel invisible, read its slots when it opens.
                 pcall(vrWheel.update)
+                pcall(gameState.prepareAhead.update, gameState.prepareJobs)
                 -- Weapon variant changed while held (M860 bigmag / tube - late attach, inventory swap):
                 -- its own proxy hand offsets. A compare per tick; nil for normal weapons.
                 pcall(syncProxyVariant)
@@ -2959,7 +2966,7 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
         local ssChanged, ssNew = imgui.checkbox("Load Shotgun Shell by Shell (SPSA, M860 tube, RAM-2, Three-Line; pull the trigger to finish early)",
             Config.ptmShellByShell ~= false)
         if ssChanged then Config.ptmShellByShell = ssNew; changed = true end
-        local mbChanged, mbNew = imgui.checkbox("Manual Bolt (Three-Line: left grip on the bolt knob, lift, pull back, push, turn down)",
+        local mbChanged, mbNew = imgui.checkbox("Manual Bolt (Three-Line, M701: left grip on the bolt knob, lift, pull back, push, turn down)",
             Config.manualBolt ~= false)
         if mbChanged then Config.manualBolt = mbNew; changed = true end
         if Config.manualBolt ~= false then

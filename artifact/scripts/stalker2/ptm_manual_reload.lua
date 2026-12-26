@@ -173,7 +173,8 @@ local WEAPON_PROFILES = {
     -- Discovery key will be "svm" which is a substring of "svdm" montage names -> still matches.
     ["sk_svm"]      = { charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/sr/svdm/Reload/MG_fp_svdm_reload_tactical.MG_fp_svdm_reload_tactical" },
     ["sk_svu"]      = { charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/sr/svu/Reload/MG_fp_svu_reload_tactical.MG_fp_svu_reload_tactical" },
-    ["sk_m701"]     = { charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/sr/m701/Reload/MG_fp_m701_reload_tactical.MG_fp_m701_reload_tactical" },
+    -- boltCycle: its bolt is worked by hand after each shot (manual_bolt.lua); the magazine reload does not change
+    ["sk_m701"]     = { boltCycle = true, charMontage = "AnimMontage /Game/_STALKER2/Animations/Player/AnimSequences/sr/m701/Reload/MG_fp_m701_reload_tactical.MG_fp_m701_reload_tactical" },
     -- ── Designated Marksman Rifles (dmr) ──────────────────────────────────────
     -- SKP: MCP-confirmed 2026-09-04, standard detachable box-magazine weapon
     -- (Default/Increased capacity variants), not tube-fed. Without this entry,
@@ -567,6 +568,9 @@ local MISS_RETRY_SECONDS = 30.0
 local findMissUntil = {}
 local function findUObjectCached(name)
     if not name then return nil end
+    -- (2026-12-26) a /Game asset is asked for by name: nothing to search, so nothing to remember either
+    local assets = require("stalker2.assets") -- (in here: this file is at Lua's limit of locals)
+    if assets.isLoaded(name) ~= nil then return assets.find(name) end
     local now = os.clock()
     if (findMissUntil[name] or 0) > now then return nil end
     local ok, obj = pcall(function() return uevr.api:find_uobject(name) end)
@@ -1448,7 +1452,8 @@ end
 -- A reload was caught (hand still on the grip): dominant hand onto the gun body, the game's shell hidden.
 -- shot: not a reload, the game's hand is about to work the bolt (manual_bolt.lua): the hand only, no rounds, not held still
 function M.shells.pin(wm, p, shot)
-    if wm == nil or not p.shellByShell or Config.ptmShellByShell == false then return end
+    if wm == nil or p == nil then return end
+    if not (shot and p.boltCycle) and (not p.shellByShell or Config.ptmShellByShell == false) then return end
     if M.shells.hand ~= nil then
         M.shells.hand.backAt, M.shells.hand.ticks = nil, nil -- the next reload before the hand was given back
         M.shells.hand.gunMontage = nil
@@ -1703,8 +1708,12 @@ end
 -- The hand-worked bolt's view of the reload (manual_bolt.lua)
 M.shells.bolt.host = {
     enabled = function()
-        return enabled and Config.ptmShellByShell ~= false and activeProfile ~= nil and activeProfile.opensAction == true
+        if not enabled or activeProfile == nil then return false end
+        return activeProfile.boltCycle == true or (Config.ptmShellByShell ~= false and activeProfile.opensAction == true)
     end,
+    -- a magazine rifle's reload (boltCycle): under way / of an empty gun, whose bolt it works itself
+    reloading = function() return currentState ~= STATE_IDLE end,
+    reloadingEmpty = function() return currentState ~= STATE_IDLE and reloadWasEmpty end,
     mesh  = function() return resolveWeaponMesh(nil) end,
     idle  = function() return currentState == STATE_IDLE end,
     ammo  = function() return M.shells.ammo(uevr.api:get_local_pawn(0)) end,

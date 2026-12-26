@@ -11,7 +11,7 @@ Inject at the Main Menu, after shader compilation has finished.
 The profile's `plugins` folder must contain all the included plugins (see [Included Plugins](#included-plugins)) - they are in the release zip and the launcher.
 
 ### **Credits**
-Thanks and credits to: Mutar, jbusfield, gwizdek, Holydh and Pande4360, Joeyhodge, Remleo, tarenstrannik as well as Praydog of course.
+Thanks and credits to: Mutar, jbusfield, gwizdek, Holydh and Pande4360, Joeyhodge, Remleo, tarenstrannik, optimumbox as well as Praydog of course.
 
 ---
 ## Installing
@@ -49,6 +49,7 @@ Perform actions by physically reaching to different parts of your body and squee
 | **Primary Weapon** | Right shoulder | Right |
 | **Secondary Weapon** | Left shoulder | Right |
 | **Sidearm** | Right hip | Right |
+| **Knife** | Left hip | Right |
 | **Flashlight** | Head | Right |
 | **Night Vision** | Head | Left |
 | **Inventory** | Right shoulder | Left |
@@ -57,14 +58,16 @@ Perform actions by physically reaching to different parts of your body and squee
 | **Grenades** | Left chest | Right |
 | **PDA** | Left chest | Left |
 | **Fresh Magazine / Shells / Launcher Grenade (manual reload)** | Left hip | Left |
-| **Fire Mode Switch** | Left hand just above your right hand on the weapon | Left |
+| **Fire Mode Switch** | On the gun's own switch: hold the grip and move it | Left |
 | **Weapon Attachments (default off)** | Left shoulder | Left |
 
 * **Escape / Pause (default off):** Touch the **Right Thumb Rest** and click the **Left Thumbstick**.
 * **D-Pad Controls:** Activate using the **Right Controller Thumb Rest** and **Left Thumbstick**. You can change this via usual UEVR Input tab.
 * **Leaning:** Enabled via **Left Trigger**. If movement becomes very slow, Lean is likely toggled on!
 * **Haptic Feedback:** Controllers vibrate when successfully interacting with a body zone or the flashlight/NVG.
-* **Body Items:** See your grenade, detector, bolt, sidearm and spare magazine on your body at their gesture zones. They hide while climbing and during scripted animations. The sidearm only shows once it has been drawn at least once, and grenades and bolts are only learned from being held.
+* **Keep Running:** Grabbing weapons, grenades, bolts, the detector or the PDA from your body no longer stops you while you walk or run.
+* **Use Things by Hand:** Doors, bodies and items are used by the hand that touches them, with **Grip** or the Interact button. Looking at things still works too. Options: **Use Things by Hand**, its reach, and whether looking still works.
+* **Body Items:** See your grenade, detector, bolt, sidearm, knife and spare magazine on your body at their gesture zones. They hide while climbing and during scripted animations. The sidearm only shows once it has been drawn at least once, and grenades and bolts are only learned from being held.
 
 ### VR Selection Wheel
 * **Hold the Left Trigger** and the game's weapon wheel opens as a ring at your hand, drawn like the game's own wheel with a section per item that lights up when you point at it. The game slows down while it is open, as usual.
@@ -77,6 +80,10 @@ Perform actions by physically reaching to different parts of your body and squee
 ### Weapon Handling & Combat
 * **Aim Down the Barrel:** Shots travel down the weapon's barrel, not from your head (`stalker2_uevr.dll`). The plugin finds the game's aim function by itself, so it should keep working after game patches.
 * **Two-Handed Aiming:** Hold the **Left Grip** on the weapon barrel or handle to align shots. Your left hand sits where the game itself holds each weapon (the same spot, angle and finger pose), follows the gun's animations, and moves with foregrips and underbarrel attachments - in both Hands and IK modes. Ships pre-measured for most weapons; a new weapon / attachment combination is measured the first time you hold it still for about 2 seconds. Option: Debug Dev Config > Left Hand Pose Cache > **Use the game's own left grip** (on).
+* **Attachments by Hand:** Pick a silencer, sight or under-barrel launcher in the game's selector and it appears in your left hand. Turn a silencer onto the muzzle, put a sight on its rail, push a launcher up under the barrel. Pull the trigger to let the game fit it instead. Option: **Fit Silencers, Sights and Launchers by Hand** (on by default), with snap distances.
+* **Fire Mode by Hand:** Hold **Left Grip** on the gun's own fire mode switch and move it; it clicks from mode to mode. Works on 18 guns; others keep the old gesture (left hand just above your right hand). Option: **Fire Mode Switch by Hand** (on by default).
+* **Gun Kick:** The gun itself kicks with each shot; your view and aim are not affected. Option: **Gun Kick** (on by default, not used together with Recoil).
+* **Weapon Alignment:** Move, turn and tilt the guns in your hand, for one gun or all of them, for example to match a controller stock.
 * **Physical Knife Melee:** Swing right controller with knife equipped to melee.
 * **Physical Throwing:** Physically throw grenades and bolts by equipping one, holding down **Right Trigger** or **Right Grip** and releasing when you throw. Overarm and underarm both work; the item leaves your hand, follows your throw and bounces off walls and the ground. Grab a grenade from your chest and throw it in one motion; back-to-back throws are queued while the next grenade is equipped. Options under Debug Dev Config > Physical Throws (including an optional aim assist, off by default). Enabled by default; can be toggled off in the options menu.
 * **Physical Recoil (default off):** Firing kicks the VR camera upwards.
@@ -91,7 +98,7 @@ Enabled by default. Turn **Manual Reload** off in the options menu to use the ga
 * **Rack to Chamber:** After an empty reload, grab the slide / bolt / charging handle with **Left Grip** and pull it back; grabbed roughly the way the game does, your hand glides onto it with the game's grip. On pistols with the slide locked back you can also press **X** to drop the slide. Can be turned off per weapon type, and the grab distance set with **Rack Grab Radius**, in the options menu.
 * **Shotguns:** Grab shells one at a time from your left hip and push them into the loading port.
 * **Shell by Shell:** The SPSA, M860 (tube), RAM-2 and Three-Line load one round per insert: take a round from your left hip, bring it to the loading port and let go of **Left Grip**, as often as you want. Pull the trigger to finish early. (The RAM-2 loads two per insert.) Let go of a round away from the gun and it drops to the floor. Turn off **Load Shotgun Shell by Shell** for the old one-insert reload.
-* **Manual Bolt:** The Three-Line rifle's bolt is worked by hand after every shot: hold **Left Grip** on the bolt knob, lift, pull back, push forward and turn it down. The same movement opens the rifle for a reload and closes it afterwards. **Manual Bolt** and **Work the bolt after every shot** in the options menu turn it off.
+* **Manual Bolt:** The bolt of the Three-Line and the M701 is worked by hand after every shot: hold **Left Grip** on the bolt knob, lift, pull back, push forward and turn it down. On the Three-Line the same movement opens the rifle for a reload and closes it afterwards; the M701 keeps its magazine reload. **Manual Bolt** and **Work the bolt after every shot** in the options menu turn it off.
 * **Manual Shotgun Pump:** Pump-action shotguns (M860, SPSA) are pumped by hand after every shot: hold the fore-end two-handed, pull it back, then push it forward. The trigger stays blocked until you do, with a haptic click at each end. The spent shell flies out of the port and bounces, and the pump sounds play on your pump. Option: Stalker 2 VR Config > **Manual Shotgun Pump** (on by default).
 * **Under-barrel Grenade Launchers:** With the launcher switched in, take a grenade from your **left hip** and load it into the launcher; the launcher stays open while you hold the grenade.
 * **Holemaker:** A magazine reload on the attachment's own magazine, then rack its bolt by hand after an empty reload.
@@ -109,7 +116,6 @@ Enabled by default. Turn **Manual Reload** off in the options menu to use the ga
 
 ### Immersive Animations & VR Hands
 * **Dynamic Grip:** Fingers automatically curl to the unique shape of weapons, bolts, or scanners, and uncurl smoothly when you put an item away or let go of a two-handed grip.
-* **Animation Sync:** VR hands automatically sync when performing actions like attaching silencers or scopes.
 * **Consumables/Ladders/PDA:** VR hands disappear and the full body becomes visible during these animations.
 * **VR Hand Shadows:** Enables dynamic shadows for VR Hands (disabled by default).
 
