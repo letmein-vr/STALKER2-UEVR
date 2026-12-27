@@ -440,17 +440,27 @@ end
 -- ---------------------------------------------------------------------------------------
 local STABILIZE_CLASSES = { CameraModifier_CameraShake = true, CameraAnimationCameraModifier = true }
 local stabilize = nil   -- { startedAt, endAt, modifiers = { modifier, ... }, manager, shakesSeen, camera }
+-- One hold can begin while another is on (a throw, a fitted part, a swap, a reload): the camera and the modifiers go
+-- back with the last of them.
+local parkedCamera = nil  -- { component, parent, socket, loc, rot, users }
+local modifierUsers = {}  -- [address] = holds that need it off
 
 local function holdCamera(st)
     pcall(function()
         local pawn = uevr.api:get_local_pawn(0)
         local camera, mesh, root = pawn.Camera, pawn.Mesh, pawn.RootComponent
         if camera == nil or mesh == nil or root == nil then return end
+        if parkedCamera ~= nil and parkedCamera.component:get_address() == camera:get_address() then
+            parkedCamera.users = parkedCamera.users + 1
+            st.camera = parkedCamera
+            return
+        end
         local parent = camera.AttachParent
         if parent == nil or parent:get_address() ~= mesh:get_address() then return end -- not on the bone: leave it
         local rl, rr = camera.RelativeLocation, camera.RelativeRotation
-        st.camera = { component = camera, parent = mesh, socket = camera.AttachSocketName,
+        st.camera = { component = camera, parent = mesh, socket = camera.AttachSocketName, users = 1,
             loc = { X = rl.X, Y = rl.Y, Z = rl.Z }, rot = { Pitch = rr.Pitch, Yaw = rr.Yaw, Roll = rr.Roll } }
+        parkedCamera = st.camera
         camera:K2_AttachTo(root, uevrUtils.fname_from_string("None"), 1, false) -- 1 = KeepWorldPosition
     end)
 end
@@ -489,6 +499,9 @@ local function releaseCamera(st, immediate)
     local held = st.camera
     st.camera = nil
     if held == nil then return false end
+    held.users = held.users - 1
+    if held.users > 0 then return true end -- still parked for another
+    if parkedCamera == held then parkedCamera = nil end
     return pcall(function()
         if immediate then
             held.component:K2_AttachTo(held.parent, held.socket, 0, false) -- 0 = KeepRelativeOffset
@@ -511,7 +524,12 @@ end
 
 local function releaseView(st, immediate)
     for _, modifier in ipairs(st.modifiers) do
-        pcall(function() modifier:EnableModifier() end)
+        pcall(function()
+            local addr = modifier:get_address()
+            local users = (modifierUsers[addr] or 1) - 1
+            modifierUsers[addr] = users > 0 and users or nil
+            if users <= 0 then modifier:EnableModifier() end
+        end)
     end
     return releaseCamera(st, immediate)
 end
@@ -541,8 +559,10 @@ local function holdView(now)
             if modifier ~= nil and STABILIZE_CLASSES[modifier:get_class():get_fname():to_string()] then
                 local wasDisabled = false
                 pcall(function() wasDisabled = modifier:IsDisabled() end)
-                if not wasDisabled then -- one somebody else switched off stays off
-                    modifier:DisableModifier(true)
+                local addr = modifier:get_address()
+                if not wasDisabled or modifierUsers[addr] ~= nil then -- one somebody else switched off stays off
+                    if not wasDisabled then modifier:DisableModifier(true) end
+                    modifierUsers[addr] = (modifierUsers[addr] or 0) + 1
                     table.insert(st.modifiers, modifier)
                 end
             end
@@ -552,7 +572,7 @@ local function holdView(now)
     holdCamera(st)
     return st
 end
--- the same hold for another module (stalker2/fit_parts.lua): it keeps what holdView returns and gives it back; the way
+-- the same hold for another module (fit_parts.lua, swap_speed.lua, ptm_manual_reload.lua): it keeps what holdView returns and gives it back; the way
 -- back onto the bone is eased by this module's tick
 M.holdView = function() return holdView(os.clock()) end
 M.releaseView = releaseView
@@ -1672,6 +1692,7 @@ function M.onLevelChange()
     tapActive, drawNote, readyState = false, nil, nil
     rtHeld, gripHeld, waitAllUp = false, false, false
     stabilize, cameraBlend = nil, nil
+    parkedCamera, modifierUsers = nil, {}
     rateActive, rateComps = false, {}
     equipLatchUntil = 0
     clearSamples()

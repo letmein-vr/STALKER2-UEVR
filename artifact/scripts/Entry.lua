@@ -27,6 +27,8 @@ local manualPump = require("stalker2.manual_pump") -- pump shotguns: pump by han
 local manualBolt = require("stalker2.manual_bolt") -- bolt-action rifles: the bolt worked by the left hand (driven by ptmReload)
 gameState.fitParts = require("stalker2.fit_parts") -- silencers / sights fitted by the left hand (a field: this file is near Lua's limit of locals)
 gameState.fireSwitch = require("stalker2.fire_switch") -- the gun's fire mode switch worked by the left hand
+gameState.damageShake = require("stalker2.damage_shake") -- Hands mode: no camera shake when the player is hit
+gameState.meleeView = require("stalker2.melee_view") -- Hands mode: the view stays still while hitting with a gun
 gameState.prepareAhead = require("stalker2.prepare_ahead") -- the VR wheel's picture and first lookups, before they are needed
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
 local gunAlign = require("stalker2.gun_align") -- the gun moved / turned in the hand by the player (placed in Base/basic.lua)
@@ -776,6 +778,7 @@ uevrUtils.registerMontageChangeCallback(function(montage, montageName)
 
     -- Physical knife melee: speed up the knife melee montages (no-op unless the knife is held).
     pcall(knifeMelee.onMontageChange, montage, montageName)
+    pcall(gameState.meleeView.onMontageChange, montageName)
 
     -- Check if this is a reload montage
     if montageName and string.lower(montageName):find("reload") then
@@ -1220,6 +1223,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
             pcall(bodyItems.onLevelChange) -- same for the items shown on the body
             pcall(vrWheel.onLevelChange) -- and the vanilla wheel / quick panel widgets
             pcall(swapSpeed.onLevelChange) -- a swap cut short by the load
+            pcall(gameState.damageShake.onLevelChange)
+            pcall(gameState.meleeView.onLevelChange)
             pcall(inputActions.onLevelChange)
             pcall(gameState.prepareAhead.onLevelChange)
             pcall(physicalThrow.onLevelChange) -- and for a throw in flight (projectile, parked camera)
@@ -1269,6 +1274,8 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 -- Fast weapon swaps: animation speed while a slot key's unequip / equip montages play.
                 pcall(swapSpeed.update)
                 pcall(inputActions.update) -- a quickslot action that has to be held
+                pcall(gameState.damageShake.update)
+                pcall(gameState.meleeView.update)
                 -- Physical knife melee swing detection (cheap: two controller reads per tick,
                 -- and only while the knife is the equipped item).
                 pcall(knifeMelee.on_pre_engine_tick, delta, currentWeaponName)
@@ -2580,6 +2587,8 @@ uevr.sdk.callbacks.on_script_reset(function()
     pcall(swapSpeed.reset)
     pcall(knifeMelee.reset)
     pcall(physicalThrow.reset)
+    pcall(gameState.damageShake.reset)
+    pcall(gameState.meleeView.reset)
     pcall(bodyItems.destroy)
     pcall(vrWheel.destroy) -- flat wheel opacity back to 1
 end)

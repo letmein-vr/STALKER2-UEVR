@@ -1345,6 +1345,7 @@ M.shells = { a = nil, montage = nil, latch = false,
     hand = nil, hidden = nil, HAND_BACK_S = 0.3, frozen = false, noFreeze = false,
     rest = {}, overAt = nil, REST_AFTER_S = 5.0, HAND_WAIT_S = 5.0, HAND_NEAR_CM = 1.0, SETTLE_RATE = 0.05,
     OPEN_TAIL_RATE = 1.5,
+    view = nil, viewEndAt = nil, VIEW_SETTLE_S = 0.4, -- the parked camera, see holdView
     MAX_STEP_S = 0.10, FEED_TIMEOUT_S = 3.0, TAIL_TIMEOUT_S = 3.0, TAIL_RATE = 4.0 }
 
 function M.shells.log(fmt, ...)
@@ -1449,11 +1450,37 @@ function M.shells.distance(a, b)
     return math.sqrt((p.X - q.X) ^ 2 + (p.Y - q.Y) ^ 2 + (p.Z - q.Z) ^ 2)
 end
 
+-- The game's camera hangs on the arms' jnt_camera, which the reload moves: every jump between its parts and the sped-up
+-- run swung the view (2026-12-27). In Hands mode the headset follows it (not with IK arms), so it is parked on the body
+-- from the caught reload until the arms are back at rest, as for a throw (physical_throw.lua).
+function M.shells.holdView()
+    M.shells.viewEndAt = nil
+    if M.shells.view ~= nil or require("libs/hands").isIKMode() then return end
+    local ok, v = pcall(function() return require("stalker2.physical_throw").holdView() end)
+    if ok then M.shells.view = v else M.shells.log("camera: %s", tostring(v)) end
+end
+
+function M.shells.releaseView(immediate)
+    local v = M.shells.view
+    M.shells.view, M.shells.viewEndAt = nil, nil
+    if v ~= nil then pcall(function() require("stalker2.physical_throw").releaseView(v, immediate) end) end
+end
+
+-- every tick: given back a moment after the reload is over and the hand is back on the grip
+function M.shells.viewTick()
+    if M.shells.view == nil then return end
+    if tubeFedReloadParked or M.shells.a ~= nil or M.shells.hand ~= nil then M.shells.viewEndAt = nil return end
+    local now = os.clock()
+    M.shells.viewEndAt = M.shells.viewEndAt or now + M.shells.VIEW_SETTLE_S
+    if now >= M.shells.viewEndAt then M.shells.releaseView(false) end
+end
+
 -- A reload was caught (hand still on the grip): dominant hand onto the gun body, the game's shell hidden.
 -- shot: not a reload, the game's hand is about to work the bolt (manual_bolt.lua): the hand only, no rounds, not held still
 function M.shells.pin(wm, p, shot)
     if wm == nil or p == nil then return end
     if not (shot and p.boltCycle) and (not p.shellByShell or Config.ptmShellByShell == false) then return end
+    if not shot then M.shells.holdView() end
     if M.shells.hand ~= nil then
         M.shells.hand.backAt, M.shells.hand.ticks = nil, nil -- the next reload before the hand was given back
         M.shells.hand.gunMontage = nil
@@ -2432,6 +2459,7 @@ uevr.sdk.callbacks.on_script_reset(function()
         end
         M.launcher.release(pawn)
     end)
+    M.shells.releaseView(true)
     pcall(function() require("libs/hands").setInputLocked(Handed.Left, false) end)
 end)
 
@@ -2462,6 +2490,7 @@ function M.onLevelChange()
     interceptedCharMontage = nil
     M.shells.a, M.shells.montage = nil, nil
     M.shells.hand, M.shells.hidden = nil, nil
+    M.shells.view, M.shells.viewEndAt = nil, nil
     M.shells.bolt.onLevelChange()
     -- The reload itself is over too. A load can bring back the same weapon name on a component at the same address,
     -- so no equip edge (M.init) follows; a reload left mid-way (DROPPED, AWAIT_RACK, a parked tube) then kept the new
@@ -4533,6 +4562,7 @@ end
 function M.on_pre_engine_tick(engine, delta, isReloading)
     syncReloadInputLock()   -- before every early-out: a disabled / idle tick still releases the lock
     M.shells.handTick()     -- likewise
+    M.shells.viewTick()     -- likewise
     M.shells.bolt.tick(M.shells.bolt.host.enabled() and resolveWeaponMesh(nil) or nil, lastInitWeaponName)
     -- the dev preview mag leaves as soon as a reload (or the disable switch) takes over the hand
     if previewProxy ~= nil and (currentState ~= STATE_IDLE or not enabled) then destroyPreview() end
