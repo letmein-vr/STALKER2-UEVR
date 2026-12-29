@@ -21,7 +21,7 @@ Download `Stalker2VR_Launcher.exe` from the [latest release](https://github.com/
 
 * Installs the profile and the matching UEVR build, launches the game (Steam) and injects once you are at the main menu.
 * Offers each new release with an **Update** button. Your main options are kept across updates; the previous profile is backed up first.
-* The **Gameplay** tab sets the most used options (Hands / IK arms, full body, seated play, manual reload, throws, scopes, HUD and more) before you start the game.
+* The **Gameplay** tab sets the most used options (Hands / IK arms, body and legs, seated play, manual reload, throws, scopes, HUD and more) before you start the game.
 
 ### Manual install
 1. Download `Stalker2-Win64-Shipping.zip` and `UEVR.zip` from the [latest release](https://github.com/letmein-vr/STALKER2-UEVR/releases/latest).
@@ -119,13 +119,15 @@ Enabled by default. Turn **Manual Reload** off in the options menu to use the ga
 * **Consumables/Ladders/PDA:** VR hands disappear and the full body becomes visible during these animations.
 * **VR Hand Shadows:** Enables dynamic shadows for VR Hands (disabled by default).
 
-### Hands, IK Arms & Full Body
-* **Arms Mode:** Choose between **Hands** (default) and **IK Arms** in the options menu; in IK Arms mode you can also enable **IK Full Body** to show the body and legs (experimental).
+### Hands, IK Arms, Body & Legs
+* **Arms Mode:** Choose between **Hands** (default) and **IK Arms** in the options menu; in IK Arms mode **Show my body and legs** (on by default) lets you look down and see your own suit and legs, walking with you.
+* **Items on Your Suit:** With the body shown, your sidearm, knife, grenade, detector, bolt and spare ammo sit on the suit itself, and you grab them from there.
+* **Movement (IK Arms):** You walk where you look, and your body turns after your head.
 * **Locked Weapons:** In IK modes, weapons and attachments are locked to each hand with zero drift.
-* **Positioning:** Updated positioning of IK arms and shoulders, with sliders for the experimental full body mode (shoulder smoothing, height, width and forward).
+* **Positioning:** Sliders in the options menu move the body forward or back and set the shoulder height.
 
 ### Menus & Cutscenes
-* **Static UI:** Menus, NPC conversations, and in-game cutscenes anchor in front of you to prevent head-sway.
+* **Static UI:** Menus, the inventory, trading, NPC conversations, and in-game cutscenes anchor in front of you to prevent head-sway, also after you have turned around in your room.
 * **Note:** Cutscene anchoring can be jarring!
 * **2D Cutscene Toggle:** Experimental toggle option for 2D Screen cutscenes (tested on Quest 3 with Virtual Desktop only)
 * **Hide HUD:** Option to hide the game HUD.
