@@ -9,7 +9,8 @@ local handsAnimation = require('libs/hands_animation')
 local input = require('libs/input')
 local ikArms = require('stalker2.ik_arms')
 require('stalker2.ik_flashlight') -- IK mode: game flashlight follows the HMD (self-gated on the mode)
-require('stalker2.ik_full_body') -- IK mode + Config.ikFullBody: game body/legs shown under the IK arms (self-gated)
+require('stalker2.ik_movement') -- IK mode: walk where the head looks, body turns after it (self-gated)
+require('stalker2.ik_full_body') -- IK mode + Config.ikFullBody: the arm rig's own body and legs, posed under the head (self-gated)
 local Config = require('Config.CONFIG')
 
 local HANDS_MODE_GLOVES = 1
@@ -121,6 +122,7 @@ end
 -- until the next grip/trigger edge (animation.lua's per-animID state survives the rebuild).
 ik.registerOnMeshCreatedCallback(function(meshList, rig)
 	for _, mesh in ipairs(meshList or {}) do
+		pcall(uevrUtils.releaseSharedMaterials, mesh) -- else the game sets them back with its own hidden arms
 		pcall(function() uevrUtils.fixMeshFOV(mesh, "ForegroundFOVEnabled", 0.0, false, false, false) end)
 		pcall(function()
 			mesh.bCastDynamicShadow = Config.vrShadowsEnabled

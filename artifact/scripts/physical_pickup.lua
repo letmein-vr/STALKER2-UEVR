@@ -1338,14 +1338,20 @@ local function isInInventoryShoulderZone()
         if not lh or not hmd then return end
         if not lh.isActive or not hmd.isActive then return end
 
-        -- Rotate hand offset by HMD yaw so coordinates are body-relative
-        local rotDiff = hmd.rotation.y
-        local rad     = -rotDiff / 180.0 * math.pi
-        local dx = lh.location.x - hmd.location.x
-        local dy = lh.location.y - hmd.location.y
-        local rx =  dx * math.cos(rad) - dy * math.sin(rad)
-        local ry =  dx * math.sin(rad) + dy * math.cos(rad)
-        local rz = lh.location.z - hmd.location.z
+        local frame = require("stalker2.body_frame").get()
+        local rx, ry, rz
+        if frame ~= nil then -- at the shoulder of the visible body (IK Arms)
+            rx, ry, rz = require("stalker2.body_frame").toLocal(frame, "chest", lh.location.x, lh.location.y, lh.location.z)
+        else
+            -- Rotate hand offset by HMD yaw so coordinates are body-relative
+            local rotDiff = hmd.rotation.y
+            local rad     = -rotDiff / 180.0 * math.pi
+            local dx = lh.location.x - hmd.location.x
+            local dy = lh.location.y - hmd.location.y
+            rx =  dx * math.cos(rad) - dy * math.sin(rad)
+            ry =  dx * math.sin(rad) + dy * math.cos(rad)
+            rz = lh.location.z - hmd.location.z
+        end
 
         ok = rx >= INV_ZONE.minX and rx <= INV_ZONE.maxX
          and ry >= INV_ZONE.minY and ry <= INV_ZONE.maxY

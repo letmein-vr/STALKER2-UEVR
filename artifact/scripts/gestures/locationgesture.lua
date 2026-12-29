@@ -1,6 +1,18 @@
 local utils = require("common.utils")
 local GestureBase = require("gestures.gesturebase")
 local motionControllers = require("gestures.motioncontrollergestures")
+local bodyFrame = require("stalker2.body_frame")
+
+-- With the body shown (IK Arms) also the position relative to it, per region: gesture.onBody.chest / .hips (else nil)
+local function updateBodyLocation(gesture, hand)
+    local frame = bodyFrame.get()
+    if frame == nil then
+        gesture.onBody = nil
+        return
+    end
+    local x, y, z = bodyFrame.toLocal(frame, "chest", hand.x, hand.y, hand.z)
+    gesture.onBody = { chest = { x = x, y = y, z = z }, hips = { x = x, y = y, z = z + frame.chest - frame.hips } }
+end
 
 -- Base Location Gesture class
 local LocationGestureBase = GestureBase:new({
@@ -52,6 +64,7 @@ function LeftHandLocationGesture:EvaluateInternal(context)
     self.location.x = dx * math.cos(-rotDiff/180*math.pi) - dy * math.sin(-rotDiff/180*math.pi)
     self.location.y = dx * math.sin(-rotDiff/180*math.pi) + dy * math.cos(-rotDiff/180*math.pi)
     self.location.z = self.leftHand.location.z - self.hmd.location.z
+    updateBodyLocation(self, self.leftHand.location)
     
     return true
 end
@@ -87,6 +100,7 @@ function RightHandLocationGesture:EvaluateInternal(context)
     self.location.x = dx * math.cos(-rotDiff/180*math.pi) - dy * math.sin(-rotDiff/180*math.pi)
     self.location.y = dx * math.sin(-rotDiff/180*math.pi) + dy * math.cos(-rotDiff/180*math.pi)
     self.location.z = self.rightHand.location.z - self.hmd.location.z
+    updateBodyLocation(self, self.rightHand.location)
     
     return true
 end

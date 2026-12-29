@@ -2446,6 +2446,19 @@
                             2.25,
                             18.375
                         ],
+                        "onSuit": {
+                            "location": [
+                                0.0,
+                                -0.0,
+                                0.0
+                            ],
+                            "rotation": [
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            "scale": 1.0
+                        },
                         "rotation": [
                             0.0,
                             0.0,
@@ -2485,6 +2498,19 @@
                             0.0,
                             0.0
                         ],
+                        "onSuit": {
+                            "location": [
+                                0.0,
+                                -1.0,
+                                0.0
+                            ],
+                            "rotation": [
+                                0.0,
+                                0.0,
+                                0.0
+                            ],
+                            "scale": 1.0
+                        },
                         "rotation": [
                             0.0,
                             0.0,
@@ -2512,6 +2538,19 @@
                     -6.0
                 ],
                 "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/bolt/SK_bolt.SK_bolt",
+                "onSuit": {
+                    "location": [
+                        -2.25,
+                        7.5,
+                        28.125
+                    ],
+                    "rotation": [
+                        4.5,
+                        0.0,
+                        3.375
+                    ],
+                    "scale": 1.0
+                },
                 "rotation": [
                     0.0,
                     0.0,
@@ -2528,6 +2567,19 @@
                     -3.0339999198913574
                 ],
                 "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/items/detector_echo/SK_detector_echo.SK_detector_echo",
+                "onSuit": {
+                    "location": [
+                        -2.625,
+                        -0.0,
+                        8.25
+                    ],
+                    "rotation": [
+                        0.0,
+                        14.093999862670898,
+                        0.0
+                    ],
+                    "scale": 1.0
+                },
                 "rotation": [
                     0.0,
                     -1.656000018119812,
@@ -2542,6 +2594,19 @@
                     -2.069000005722046
                 ],
                 "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/grenades/RGD5/SK_RGD5.SK_RGD5",
+                "onSuit": {
+                    "location": [
+                        -2.625,
+                        -0.0,
+                        8.25
+                    ],
+                    "rotation": [
+                        0.0,
+                        0.0,
+                        0.0
+                    ],
+                    "scale": 1.0
+                },
                 "rotation": [
                     0.0,
                     0.0,
@@ -2556,6 +2621,19 @@
                     2.0
                 ],
                 "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/knifes/knife/SK_knife.SK_knife",
+                "onSuit": {
+                    "location": [
+                        0.0,
+                        -0.0,
+                        0.0
+                    ],
+                    "rotation": [
+                        180.0,
+                        0.0,
+                        0.0
+                    ],
+                    "scale": 1.0
+                },
                 "rotation": [
                     180.0,
                     0.0,
@@ -2585,6 +2663,19 @@
                     0.0
                 ],
                 "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/pt/udp/SK_udp.SK_udp",
+                "onSuit": {
+                    "location": [
+                        0.0,
+                        -0.0,
+                        0.0
+                    ],
+                    "rotation": [
+                        -90.62100219726563,
+                        0.0,
+                        0.0
+                    ],
+                    "scale": 1.0
+                },
                 "rotation": [
                     -90.62100219726563,
                     0.0,
@@ -2936,11 +3027,9 @@
     "handsMode": 1,
     "hapticFeedback": true,
     "hideHUD": false,
-    "ikFullBody": false,
-    "ikFullBodyShoulderForward": -14.625,
-    "ikFullBodyShoulderHeight": -6.001999855041504,
-    "ikFullBodyShoulderSmoothing": 0.6499999761581421,
-    "ikFullBodyShoulderWidth": -0.9380000233650208,
+    "ikBodyForward": -6.0,
+    "ikBodyUp": 0.0,
+    "ikFullBody": true,
     "indoor": false,
     "interactiveADS": false,
     "interactiveADSDistance": 20.417999267578125,

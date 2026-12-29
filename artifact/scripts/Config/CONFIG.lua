@@ -73,11 +73,9 @@ Config = {
     flashlightForwardOffset = 0.0,   -- cm
     flashlightUpOffset = 0.0,        -- cm
     flashlightRightOffset = 0.0,     -- cm
-    ikFullBody = false,              -- IK Arms mode: show the game's own body/legs under the IK arms (stalker2/ik_full_body.lua)
-    ikFullBodyShoulderSmoothing = 0.35, -- seconds; IK full body: filters the body's walk / jump animation out of the IK shoulders (0 = exact pin)
-    ikFullBodyShoulderHeight = 0.0,  -- cm; IK full body: raises (+) / lowers (-) the IK shoulders relative to the body's
-    ikFullBodyShoulderWidth = 0.0,   -- cm; IK full body: each IK shoulder pushed outward (+) / inward (-)
-    ikFullBodyShoulderForward = 0.0, -- cm; IK full body: IK shoulders pushed forward (+) / back (-)
+    ikFullBody = false,              -- IK Arms mode: show my own body and legs (stalker2/ik_full_body.lua)
+    ikBodyForward = -6.0,            -- cm; the body and the shoulders of the arms forward (+) / back (-)
+    ikBodyUp = 0.0,                  -- cm; the shoulders higher (+) / lower (-)
 
     vrShadowsEnabled = false,
     cutscene2DModeEnabled = false,

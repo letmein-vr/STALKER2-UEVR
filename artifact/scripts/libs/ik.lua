@@ -693,9 +693,17 @@ function M.setAccessoryTargetFilter(func)
 	accessoryTargetFilter = func
 end
 
+-- Optional: func(parentAttachment) returns false while the attachment is not where the hand holds it (just created and
+-- not placed yet, or already taken away): the hand stays on its controller for so long.
+local accessoryTargetGate = nil
+function M.setAccessoryTargetGate(func)
+	accessoryTargetGate = func
+end
+
 local function getAccessoryTarget(handStatus)
 	local loc = nil
 	local rot = nil
+	if accessoryTargetGate ~= nil and accessoryTargetGate(handStatus.parentAttachment) == false then return nil, nil end
 	if uevrUtils.getValid(handStatus.parentAttachment) ~= nil then
 		if handStatus.parentAttachment.GetSocketLocation == nil then
 			print("IK accessory parent attachment has no GetSocketLocation:", handStatus.parentAttachment:get_full_name())
@@ -997,7 +1005,6 @@ function Rig:create()
 
 			-- Authoritative: always solve (AH). Otherwise: only when not animating (TOW).
 			if self.animationIKPoseAuthoritative or didAnimate == false then
-				self:syncShouldersToFullBody()
 				self:rebuildOrderedSolversIfNeeded()
 				for _, solverEntry in ipairs(self.orderedSolvers or {}) do
 					local activeParams = solverEntry.params
@@ -1032,97 +1039,6 @@ function Rig:create()
 	end
 
 	return true
-end
-
--- Full body (Stalker 2, 2026-10-05, stalker2/ik_full_body.lua): while a source mesh is set (the game's own animated
--- body, shown with its arms hidden), the rig's clavicles are put exactly where the source's are, in world space,
--- before the arm solve. The IK arms then start at the visible body's shoulders - no seam - and the rig keeps its own
--- finger poses (copying the whole pose every tick would wipe them).
-local fullBodySourceFn = nil
-function M.setFullBodySource(fn)
-	fullBodySourceFn = fn
-end
-
--- Optional per-tick shoulder offset for full body (Hellraiser 2026-10-08: the game body's shoulders are narrower than
--- the player's real ones). fn() -> width, forward, up in cm: each clavicle is pushed `width` outward along the line
--- between the two source clavicles, `forward` along the source mesh owner's forward vector, `up` along world Z.
-local fullBodyShoulderOffsetFn = nil
-function M.setFullBodyShoulderOffset(fn)
-	fullBodyShoulderOffsetFn = fn
-end
-
--- Optional per-tick filter for the full-body clavicles (Stalker 2 2026-10-12: the unarmed walk / jump animation
--- swings the body's shoulders, and the IK arms bobbed with them). fn(index, worldTransform, source) -> world
--- transform to use instead (nil = unchanged); index 1 = left, 2 = right. Runs before the shoulder offset.
-local fullBodyShoulderFilterFn = nil
-function M.setFullBodyShoulderFilter(fn)
-	fullBodyShoulderFilterFn = fn
-end
-
-function Rig:syncShouldersToFullBody()
-	if fullBodySourceFn == nil then return end
-	local source = fullBodySourceFn()
-	if source == nil then return end
-	local sides = {}
-	for i, key in ipairs({"left_shoulder_bone_name", "right_shoulder_bone_name"}) do
-		local boneName = getParameter({self.rigId, key})
-		if boneName ~= nil and boneName ~= "" then
-			local boneFName = toBoneFName(boneName)
-			pcall(function()
-				sides[i] = { fname = boneFName, transform = source:GetSocketTransform(boneFName, 0) } -- RTS_World
-			end)
-		end
-	end
-
-	if fullBodyShoulderFilterFn ~= nil then
-		for i = 1, 2 do
-			if sides[i] ~= nil then
-				local ok, filtered = pcall(fullBodyShoulderFilterFn, i, sides[i].transform, source)
-				if ok and filtered ~= nil then sides[i].transform = filtered end
-			end
-		end
-	end
-
-	local width, forward, up = 0, 0, 0
-	if fullBodyShoulderOffsetFn ~= nil then
-		local ok, w, f, u = pcall(fullBodyShoulderOffsetFn)
-		if ok then width, forward, up = w or 0, f or 0, u or 0 end
-	end
-	if (width ~= 0 or forward ~= 0 or up ~= 0) and sides[1] ~= nil and sides[2] ~= nil then
-		pcall(function()
-			local l, r = sides[1].transform.Translation, sides[2].transform.Translation
-			local dx, dy, dz = r.X - l.X, r.Y - l.Y, r.Z - l.Z
-			local len = math.sqrt(dx * dx + dy * dy + dz * dz)
-			if len < 0.01 then return end
-			dx, dy, dz = dx / len, dy / len, dz / len -- left -> right
-			local fwd = { X = 0, Y = 0, Z = 0 }
-			if forward ~= 0 then
-				local owner = source:GetOwner()
-				local v = owner and owner:GetActorForwardVector()
-				if v ~= nil then fwd = { X = v.X, Y = v.Y, Z = v.Z } end
-			end
-			for i, s in ipairs({ -1, 1 }) do -- left moves -lateral, right +lateral
-				local t = sides[i].transform.Translation
-				sides[i].transform.Translation = uevrUtils.vector(
-					t.X + dx * width * s + fwd.X * forward,
-					t.Y + dy * width * s + fwd.Y * forward,
-					t.Z + dz * width * s + fwd.Z * forward + up)
-			end
-		end)
-	end
-
-	for i = 1, 2 do
-		local side = sides[i]
-		if side ~= nil then
-			pcall(function()
-				for _, mesh in pairs(self.meshList or {}) do
-					if isMeshAlive(mesh) then
-						mesh:SetBoneTransformByName(side.fname, side.transform, EBoneSpaces.WorldSpace)
-					end
-				end
-			end)
-		end
-	end
 end
 
 function Rig:initializeRigState()

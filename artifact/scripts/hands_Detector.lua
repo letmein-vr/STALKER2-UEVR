@@ -223,7 +223,11 @@ end
 -- Start Interface for Entry.lua
 -- PERF (2026-09-08): built once at load instead of every tick. The closures read
 -- currentDetector/currentDetectorName by upvalue, so they always see live values.
+local expectedUntil = 0
 _G.DetectorSystem = {
+    -- it has been asked for (stalker2/gesturekeys.lua): looked for every tick, else it hung at the game's own hand for
+    -- up to CHECK_INTERVAL after a grab
+    Expect = function() expectedUntil = os.clock() + 1.0 end,
     GetCurrentDetector = function() return currentDetector end,
     GetCurrentDetectorName = function() return currentDetectorName end,
     RefreshTransform = function()
@@ -251,7 +255,7 @@ end)
 uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
     lastCheckTime = lastCheckTime + delta
     
-    if lastCheckTime < CHECK_INTERVAL then
+    if lastCheckTime < CHECK_INTERVAL and (currentDetector ~= nil or os.clock() >= expectedUntil) then
          -- Real-time update for UI editing
          if currentDetector and UEVR_UObjectHook.exists(currentDetector) then
              -- Only update if values changed? Or every frame to be smooth?

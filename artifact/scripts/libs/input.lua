@@ -77,6 +77,18 @@ local weaponRotation = nil -- externally set for WEAPON aim method
 
 local currentHeadRotator = uevrUtils.rotator(0,0,0)
 
+-- (Stalker 2, stalker2/ik_movement.lua) replaces the body turning of the SIMPLE rotation mode (libs/body_yaw.lua):
+-- fn(bodyWorldYaw, headRotator, delta) -> new bodyWorldYaw
+local bodyYawFunction = nil
+function M.setBodyYawFunction(fn)
+	bodyYawFunction = fn
+end
+
+-- Head rotation of the last rendered view (world)
+function M.getHeadRotator()
+	return currentHeadRotator
+end
+
 local inputConfigDev = nil
 local inputConfig = nil
 
@@ -974,6 +986,20 @@ local function smoothBodyRotationOffset(targetOffset, delta)
 	return uevrUtils.clampAngle180(bodyRotationOffset + angleDelta * math.min(1, alpha))
 end
 
+local function updateSimpleBodyYaw(delta)
+	if bodyYawFunction ~= nil then
+		local ok, yaw = pcall(bodyYawFunction, decoupledYaw + bodyRotationOffset, currentHeadRotator, delta)
+		if ok and yaw ~= nil then return uevrUtils.clampAngle180(yaw - decoupledYaw) end
+	end
+	return bodyYaw.update(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, delta)
+end
+
+-- World yaw the body is held at, nil while this module does not drive it
+function M.getBodyWorldYaw()
+	if decoupledYaw == nil or M.getEffectivePawnRotationMode() == M.PawnRotationMode.NONE then return nil end
+	return decoupledYaw + bodyRotationOffset
+end
+
 local lateYaw = false
 --this is called from both on_pre_engine_tick and on_early_calculate_stereo_view_offset but K2_SetWorldRotation can only be called once per tick
 --because of the currentOffset ~= bodyRotationOffset check
@@ -987,7 +1013,7 @@ local function updateBodyYaw(delta)
 			end
 			if lateYaw then
 				if pawnRotationMode == M.PawnRotationMode.SIMPLE then
-					bodyRotationOffset = bodyYaw.update(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, delta)
+					bodyRotationOffset = updateSimpleBodyYaw(delta)
 				elseif pawnRotationMode == M.PawnRotationMode.ADVANCED then
 					--bodyRotationOffset = smoothBodyRotationOffset(bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta), delta)
 					bodyRotationOffset = bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta)
@@ -1025,7 +1051,7 @@ local function updateBodyYaw(delta)
 			end
 			if delta ~= nil then
 				if pawnRotationMode == M.PawnRotationMode.SIMPLE then
-					bodyRotationOffset = bodyYaw.update(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, delta)
+					bodyRotationOffset = updateSimpleBodyYaw(delta)
 				elseif pawnRotationMode == M.PawnRotationMode.ADVANCED then
 					--bodyRotationOffset = smoothBodyRotationOffset(bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta), delta)
 					bodyRotationOffset = bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta)
@@ -1402,6 +1428,26 @@ function M.resetView()
 	bodyRotationOffset = 0
 	lastBodyYawUpdateTime = nil
 	uevr.params.vr.recenter_view()
+end
+
+-- (Stalker 2, 2026-12-29) Makes the direction of the head UEVR's "forward" without turning the picture: a menu that does
+-- not follow the view hangs at that forward. UEVR recenters all the time by itself with its head aim (Hands mode); with
+-- game aim (IK Arms) forward stayed where it was at the last reset, so after turning around in the room the menus opened
+-- behind the player. View = decoupledYaw * rotation offset * head: what recentering takes out of the offset goes into
+-- decoupledYaw, and the body keeps its world yaw. Returns the angle in degrees, nil when this module does not own the view.
+function M.recenterInPlace()
+	if isDisabled or decoupledYaw == nil then return nil end
+	local vr = uevr.params.vr
+	local function offsetYaw()
+		vr.get_rotation_offset(temp_quatf)
+		return math.deg(2 * math.atan(temp_quatf.Y, temp_quatf.W)) -- about the up axis; positive = to the left
+	end
+	local before = offsetYaw()
+	vr.recenter_view()
+	local turned = uevrUtils.clampAngle180(offsetYaw() - before)
+	decoupledYaw = uevrUtils.clampAngle180(decoupledYaw + turned)
+	bodyRotationOffset = uevrUtils.clampAngle180(bodyRotationOffset - turned)
+	return turned
 end
 
 uevrUtils.registerLevelChangeCallback(function(level)

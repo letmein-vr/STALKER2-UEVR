@@ -56,6 +56,46 @@ local LATE_PRIORITY = -1000   -- post stereo: after the modules that place / rea
 local SAME_POSE_EPSILON = 0.0005
 
 local tickSerial = 0
+
+-- An item taken into the hand (2026-12-29). The game makes a new component for it, and until UObjectHook has moved that
+-- for the first time it is where the game's own equip animation holds it, down at the hip; the arm solved against it
+-- reached there for a frame ("a flash of the original arms", grenade / bolt / detector taken off the body). The same at
+-- the end: the component is gone from the pawn a tick before the hand is sent back to its controller, and the arm was
+-- thrown 60 cm behind the player. So the hand follows the item in hand only while it is there and has been placed.
+--   frames 1: Base/basic.lua gives the component its motion controller state, after UObjectHook's turn in this frame
+--   frames 2: UObjectHook has placed it, but without the item's own offset: Entry.lua only learns in this frame which
+--             item it is (for bolt / grenades / knife 30 - 45 degrees, 28 cm away from the pivot)
+--   frames 3: placed with everything
+local PLACED_FRAMES = 3
+local inHandItem = { address = nil, frames = 0, tick = -1 }
+local gone = nil -- address of the item that was in the hand before
+
+local function itemInHand()
+	local weapon = nil
+	pcall(function() weapon = uevr.api:get_local_pawn(0).Mesh.AnimScriptInstance.WeaponData.WeaponMesh end)
+	return weapon
+end
+
+local function trackItem(address)
+	if address ~= inHandItem.address then
+		if inHandItem.address ~= nil then gone = inHandItem.address end
+		if address == gone then gone = nil end
+		inHandItem.address, inHandItem.frames, inHandItem.tick = address, 0, -1
+	end
+end
+
+-- libs/ik.lua, for each hand that is on something
+local function isTargetPlaced(parent)
+	if parent == nil then return nil end
+	local ok, address = pcall(function() return parent:get_address() end)
+	if not ok then return nil end
+	local item = itemInHand()
+	trackItem(item ~= nil and item:get_address() or nil)
+	if address == gone then return false end
+	if address ~= inHandItem.address then return nil end -- something else: a magazine, a part of the gun
+	return inHandItem.frames >= PLACED_FRAMES
+end
+ik.setAccessoryTargetGate(isTargetPlaced)
 -- key -> { address, truePose = world pose this frame, rendered = world pose written for drawing,
 --          relative = pose on the rig mesh for the arm pose being drawn, pending = the same for the next frame }
 local entries = {}
@@ -163,11 +203,52 @@ local function getTrackedWeapon(entry)
 	return weapon
 end
 
+-- An item in its first frame: at the controller already, not at the game's hip. What is held is its jnt_offset, not its
+-- pivot.
+local jntOffset = nil
+local function putAtController(weapon)
+	if jntOffset == nil then jntOffset = uevrUtils.fname_from_string("jnt_offset") end
+	local hand = Config.dominantHand
+	local loc, rot = controllers.getControllerLocation(hand), controllers.getControllerRotation(hand)
+	if loc == nil or rot == nil then return end
+	local held = weapon:GetSocketTransform(jntOffset, 2).Translation -- component space
+	local turned = kismet_math_library:GreaterGreater_VectorRotator(uevrUtils.vector(held.X, held.Y, held.Z),
+		uevrUtils.rotator(rot.Pitch, rot.Yaw, rot.Roll))
+	weapon:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.X - turned.X, loc.Y - turned.Y, loc.Z - turned.Z),
+		uevrUtils.rotator(rot.Pitch, rot.Yaw, rot.Roll), false, reusable_hit_result, false)
+end
+
+-- The detector out of empty hands brings a bolt along (MG_fp_detector_bolt_*_equip), and that bolt has an animation of its
+-- own: its jnt_offset starts 73 cm out and swings in. The offset at the controller is always one frame behind it, so
+-- bolt and arm were thrown 20 - 30 cm forward. The bolt is in the hand at once instead. (A bolt taken by itself and the
+-- grenades stand still in their component.)
+local SWING_FRAMES = 12
+local function stopSwingIn(weapon)
+	local arms = uevr.api:get_local_pawn(0):GetCurrentMontage()
+	if arms == nil then return end
+	local name = string.lower(arms:get_fname():to_string())
+	if string.find(name, "detector_bolt", 1, true) == nil or string.find(name, "unequip", 1, true) ~= nil then return end
+	local anim = weapon.AnimScriptInstance
+	local swing = anim ~= nil and anim:GetCurrentActiveMontage() or nil
+	if swing ~= nil then anim:Montage_Stop(0.0, swing) end
+end
+
 -- Base/basic.lua, post stereo (last view of the frame), after the weapon offsets and the two-handed rotation.
 -- Returns true while the weapon is drawn at the IK arm.
 function M.onWeaponPlaced(weapon)
 	if weapon == nil or not isEnabled() then entries.weapon = nil return false end
 	local address = weapon:get_address()
+	trackItem(address)
+	if inHandItem.tick ~= tickSerial then
+		inHandItem.tick = tickSerial
+		inHandItem.frames = inHandItem.frames + 1
+	end
+	if inHandItem.frames <= SWING_FRAMES then pcall(stopSwingIn, weapon) end
+	if inHandItem.frames < PLACED_FRAMES then
+		entries.weapon = nil
+		if inHandItem.frames == 1 then pcall(putAtController, weapon) end
+		return true
+	end
 	if not (isHandOnWeapon(Handed.Right, address) or isHandOnWeapon(Handed.Left, address)) then entries.weapon = nil return false end
 	place("weapon", weapon, false)
 	return true
@@ -295,6 +376,7 @@ end, CAPTURE_PRIORITY)
 
 uevrUtils.registerPreLevelChangeCallback(function(level)
 	entries = {}
+	inHandItem.address, inHandItem.frames, inHandItem.tick, gone = nil, 0, -1, nil
 end)
 
 

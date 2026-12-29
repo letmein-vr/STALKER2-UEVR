@@ -3143,6 +3143,23 @@ function M.copyMaterials(fromComponent, toComponent, showDebug)
 	end
 end
 
+-- A copied mesh gets the source's materials, and dynamic instances are then SHARED: what the game writes to them later
+-- also changes the copy (Stalker 2 2026-12-29: ForegroundFOVEnabled = 1 written back to the hidden game arms on a ladder,
+-- the VR arms were drawn with the flat game's projection until the next weapon came out). This puts the constant parent
+-- back into each slot, so that the next fixMeshFOV / CreateAndSetMaterialInstanceDynamic makes instances of the copy's own.
+function M.releaseSharedMaterials(mesh)
+	local dynamicClass = M.get_class("Class /Script/Engine.MaterialInstanceDynamic")
+	local materials = mesh:GetMaterials()
+	if dynamicClass == nil or materials == nil then return end
+	for i = 1, #materials do
+		local material, steps = materials[i], 0
+		while material ~= nil and steps < 4 and material:is_a(dynamicClass) do
+			material, steps = material.Parent, steps + 1
+		end
+		if steps > 0 and material ~= nil then mesh:SetMaterial(i - 1, material) end
+	end
+end
+
 function M.getChildComponent(parent, name)
 	local childComponent = nil
 	if M.validate_object(parent) ~= nil and name ~= nil then

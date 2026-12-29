@@ -101,7 +101,9 @@ end
 local function asked(key)
     swapSpeed.arm(key)
     pcall(function() require("stalker2.body_items").onAsked(key) end)
+    if tostring(key) == "7" then pcall(function() _G.DetectorSystem.Expect() end) end
 end
+M.asked = asked -- asked for in another way (stalker2/grenade_type.lua)
 
 local function direct(key)
     return Config.gestureTiming.directEquip ~= false and inputActions.press(key)

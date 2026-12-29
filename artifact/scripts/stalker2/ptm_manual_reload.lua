@@ -902,6 +902,7 @@ end
 -- matched against the weapon's CURRENT AttachChildren by address, so a child that
 -- was destroyed/recreated since collection is simply skipped - the remembered
 -- handle is never dereferenced.
+M.rhino = {} -- the revolver's own speedloader, rounds and cases during a manual reload, see M.rhino.tick
 local function setMagMeshesHidden(meshes, hidden, weaponMesh)
     if #meshes == 0 then return end
     weaponMesh = weaponMesh or resolveWeaponMesh(nil)
@@ -958,16 +959,119 @@ local function setMagMeshesHidden(meshes, hidden, weaponMesh)
                     or string.find(name, "_bullet_shell", 1, true) then
                         return
                     end
+                    if string.find(name, "sm_loader_inj", 1, true) then return end -- see M.rhino.idle
+                    -- the Rhino's loader is only ever shown by the game's own reload: back to what it was
+                    if string.find(name, "sm_loader", 1, true) and M.rhino.was ~= nil and M.rhino.was[entry.addr] == false then
+                        return
+                    end
                 end
                 mesh:SetVisibility(not hidden, false)
                 mesh:SetHiddenInGame(hidden, false)
             end)
         end
     end
+    if not hidden and M.rhino.was ~= nil then
+        for addr in pairs(M.rhino.cases or {}) do
+            local mesh = live[addr]
+            if mesh ~= nil and M.rhino.was[addr] then
+                pcall(function()
+                    mesh:SetVisibility(true, false)
+                    mesh:SetHiddenInGame(false, false)
+                end)
+            end
+        end
+        M.rhino.was, M.rhino.cases = nil, nil
+    end
 end
 
 local function isRhinoProfile(profile)
     return profile ~= nil and profile.id ~= nil and string.find(string.lower(profile.id), "sk_rhino", 1, true) ~= nil
+end
+
+-- Rhino (2026-12-29): the game's reload animation shows the revolver's own speedloader and rounds while it plays
+-- (AnimNotify_HideBones for jnt_loader / jnt_bullet / jnt_shell). Hidden once when the reload is caught, they came
+-- back during the intro (~2 s, the cylinder opening) and stayed next to the gun while the player's own loader was in
+-- the hand; at the end they were shown again BEFORE the rest of the animation ran. So: hidden again in every frame in
+-- which the game has shown one, from the catch until the fast finish is over.
+-- The spent cases go too, once the cylinder is open and the game has thrown them out.
+function M.rhino.begin(meshes, weaponMesh)
+    M.rhino.finish()
+    M.rhino.was, M.rhino.cases, M.rhino.said = {}, {}, {}
+    local listed = {}
+    for _, entry in ipairs(meshes) do listed[entry.addr] = true end
+    pcall(function()
+        for _, child in ipairs(weaponMesh.AttachChildren) do
+            local addr = objAddr(child)
+            local case = string.find(string.lower(child:get_full_name()), "sm_shell", 1, true) ~= nil
+            if addr ~= nil and (case or listed[addr]) then
+                M.rhino.was[addr] = child.bVisible == true and child.bHiddenInGame ~= true
+                if case then M.rhino.cases[addr] = true end
+            end
+        end
+    end)
+end
+
+-- the fast finish is over (or cut short): the rounds in the cylinder show
+function M.rhino.finish()
+    local meshes = M.rhino.finishing
+    M.rhino.finishing = nil
+    if meshes ~= nil then setMagMeshesHidden(meshes, false) end
+end
+
+-- The game hides the loader of an idle Rhino but forgets its inner part (SM_loader_injcetor, its spelling): that one
+-- stays visible where the idle animation parks the loader, some 45 cm from the gun - off a flat screen, floating in VR
+-- (seen 2026-12-29). It follows the loader: shown only while the game shows that one. With or without manual reload.
+function M.rhino.idle()
+    local now = os.clock()
+    if now < (M.rhino.nextIdle or 0) then return end
+    M.rhino.nextIdle = now + 0.1
+    pcall(function()
+        local weaponMesh = resolveWeaponMesh(nil)
+        if weaponMesh == nil then return end
+        local asset = weaponMesh.SkeletalMesh or weaponMesh.SkinnedAsset
+        if asset == nil or string.find(string.lower(asset:get_fname():to_string()), "sk_rhino", 1, true) == nil then return end
+        local loader, inner = nil, nil
+        for _, child in ipairs(weaponMesh.AttachChildren) do
+            local socket = child.AttachSocketName:to_string()
+            if socket == "jnt_loader" then loader = child
+            elseif socket == "jnt_loader_injcetor" then inner = child end
+        end
+        if loader == nil or inner == nil then return end
+        local show = loader.bVisible == true and loader.bHiddenInGame ~= true
+        if (inner.bVisible == true and inner.bHiddenInGame ~= true) ~= show then
+            inner:SetVisibility(show, false)
+            inner:SetHiddenInGame(not show, false)
+        end
+    end)
+end
+
+-- every frame, after the animation and before the frame is drawn
+function M.rhino.tick()
+    if M.rhino.finishing ~= nil and os.clock() > M.rhino.showAt then
+        M.rhino.finish()
+        return
+    end
+    if M.rhino.was == nil then return end
+    local meshes = M.rhino.finishing or (currentState ~= STATE_IDLE and magMeshes) or nil
+    if meshes == nil or #meshes == 0 then return end
+    local weaponMesh = resolveWeaponMesh(nil)
+    if weaponMesh == nil then return end
+    local listed = {}
+    for _, entry in ipairs(meshes) do listed[entry.addr] = true end
+    pcall(function()
+        for _, child in ipairs(weaponMesh.AttachChildren) do
+            local addr = objAddr(child)
+            if addr ~= nil and (listed[addr] or (M.rhino.cases[addr] and not animJumpActive))
+                and (child.bVisible ~= false or child.bHiddenInGame ~= true) then
+                child:SetVisibility(false, false)
+                child:SetHiddenInGame(true, false)
+                if not M.rhino.said[addr] then
+                    M.rhino.said[addr] = true
+                    uevr.params.functions.log_info("[Reload] the game's own " .. (child:get_full_name():match("[^.]+$") or "part") .. " was showing, hidden")
+                end
+            end
+        end
+    end)
 end
 
 -- Box mags carry a full AND an empty mag mesh on the same socket (SM_pt_udp_mag_full / _mag_empty,
@@ -2264,6 +2368,10 @@ uevrUtils.registerPostCalculateStereoViewCallback(function(device, view_index)
     if ejectHideUntil > 0 then hideNewEjectedMagazine() end
     -- launcher reload in progress: the game's own round stays hidden (see M.launcher.hideRound)
     if M.launcher.hideActive and view_index == 0 then M.launcher.hideRound(nil) end
+    if view_index == 0 then
+        if M.rhino.was ~= nil or M.rhino.finishing ~= nil then M.rhino.tick() end
+        M.rhino.idle()
+    end
 end)
 
 -- ---------------------------------------------------------------------------
@@ -2398,6 +2506,7 @@ local function doAbort(pawn, weaponMesh)
     forceNativeReloadTicks    = 0
     forceNativeReloadDeadline = 0
     spoofingTacticalReload    = false
+    M.rhino.finish()
     setMagMeshesHidden(magMeshes, false, weaponMesh)
     magMeshesCurrentlyHidden = false
     magMeshes = {}
@@ -2504,6 +2613,7 @@ function M.onLevelChange()
     aggregateChildren = {}
     magMeshes = {}
     feedRoundWasVisible = {}
+    M.rhino.was, M.rhino.cases, M.rhino.finishing = nil, nil, nil
     magMeshesCurrentlyHidden = false
     cachedWeaponMeshAddr = nil
     currentState = STATE_IDLE
@@ -2735,9 +2845,11 @@ function M.init(leftHand, weaponName)
     -- intermittently, whenever a weapon switch lands inside the short deferred-
     -- reset window right after an INSERT. Also destroy live proxies instead of
     -- just discarding the pointers, which previously leaked them.
+    M.rhino.finish()
     if #magMeshes > 0 then
         setMagMeshesHidden(magMeshes, false)
     end
+    M.rhino.was, M.rhino.cases = nil, nil
     do
         local resetPawn = uevr.api:get_local_pawn(0)
         if weaponAnimResetArmed then
@@ -3190,6 +3302,7 @@ function M.tryInterceptReload(charMontage, montageName)
         cachedWeaponMeshAddr = objAddr(wm)
     end
     if #magMeshes > 0 then
+        if isRhinoProfile(p) then M.rhino.begin(magMeshes, wm) end
         setMagMeshesHidden(magMeshes, true, wm)
         magMeshesCurrentlyHidden = true
         print("[Reload][" .. p.id .. "] Auto-intercept: hiding " .. #magMeshes .. " mag mesh(es).")
@@ -3529,7 +3642,12 @@ end
 -- forwarding the native reload. Shared by the instant snap and by the end of the insert glide.
 -- Moved verbatim out of the STATE_HIP_HOLD release branch (2026-10-03).
 local function completeBoxMagInsert(pawn, weaponMesh, p)
-    setMagMeshesHidden(magMeshes, false, weaponMesh)
+    if M.rhino.was ~= nil and #magMeshes > 0 then
+        -- shown when the fast finish is over (M.rhino.tick): until then the animation still carries the loader
+        M.rhino.finishing, M.rhino.showAt = magMeshes, os.clock() + 1.0
+    else
+        setMagMeshesHidden(magMeshes, false, weaponMesh)
+    end
     magMeshesCurrentlyHidden = false
     magMeshes = {}
 
@@ -3661,6 +3779,9 @@ local function completeBoxMagInsert(pawn, weaponMesh, p)
         end
     end)
 
+    if M.rhino.finishing ~= nil then
+        M.rhino.showAt = weaponAnimResetArmed and weaponAnimResetTime + 0.05 or 0
+    end
     activeProfile         = activeProfile  -- keep alive for back-to-back reloads
     currentState          = STATE_IDLE
     print("[Reload][" .. p.id .. "] Mag inserted! Reload complete.")

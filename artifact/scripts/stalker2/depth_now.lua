@@ -68,12 +68,9 @@ local function arms()
         armsFrames = nil
         return
     end
-    -- with the full body on they are always drawn: the gun on them has its own look above
-    local fullBody = Config.ikFullBody == true
     local items = pawn.ItemAppearanceComponent
-    local gun = fullBody and items ~= nil and items.WeaponMeshInHands or nil
     local list = {}
-    walk(mesh, 0, gun ~= nil and gun:get_address() or nil, list)
+    walk(mesh, 0, nil, list)
     local second = items ~= nil and items.SecondaryItemInHands or nil
     if second ~= nil and second.AttachChildren ~= nil then walk(second, 0, nil, list) end
 
@@ -97,7 +94,7 @@ local function arms()
     for _, comp in ipairs(meshes) do
         pcall(uevrUtils.fixMeshFOV, comp, "ForegroundFOVEnabled", 0.0, false, false, false)
     end
-    if new and not fullBody then
+    if new then
         for i, m in ipairs(names) do names[i] = m:get_fname():to_string() end
         log("game arms drawn: " .. table.concat(names, ", "))
     end

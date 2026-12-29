@@ -41,6 +41,10 @@
 -- frame's pose there), and each item hangs on it at its zone's centre plus the slot's own offset / rotation /
 -- scale, tuned in the dev panel. Same frame in Hands, IK Arms and IK + body modes.
 --
+-- With the body shown in IK Arms (2026-12-29, stalker2/ik_full_body.lua) the items hang on it instead: the anchor follows
+-- the body, each item sits on the outside of the suit worn (stalker2/suit_places.lua) plus its own set of offsets
+-- (slots.<slot>.onSuit), and its zone also reaches around the place where it is seen.
+--
 -- External slots (2026-10-17): another module builds the item and says when it is out of its zone (M.setProvider);
 -- this module only places / shows / hides / destroys it. Used for the manual reload's belt pouch at the left hip.
 require("Config.CONFIG")
@@ -49,6 +53,7 @@ local gameState = require("stalker2.gamestate")
 local motionControllerActors = require("gestures.motioncontrolleractors")
 local zonesStanding = require("gestures.bodyzone")
 local zonesSitting = require("gestures.bodyzonesitting")
+local bodyFrame = require("stalker2.body_frame")
 
 local M = {}
 
@@ -131,7 +136,23 @@ M.slotCfg = slotCfg
 -- Where an item sits: the slot's own offsets, or for an external slot whose provider names a placement type, that
 -- type's (started from the slot's offsets the first time the type is seen).
 local currentType = {} -- [slotKey] = placement type of the item shown now (external slots)
-local function placementCfg(key, placementType)
+-- thicker than the magazine that the reload pouch's place on the suit is meant for: further out (left hip)
+local THICKER = { rocket = 3.0, speedloader = 1.0 }
+local function onSuitCfg(base, placementType)
+    if type(base.onSuit) ~= "table" then base.onSuit = {} end
+    local b = base.onSuit
+    if type(b.location) ~= "table" then b.location = { 0.0, -(THICKER[placementType] or 0.0), 0.0 } end
+    -- turned and sized as in the zone, until changed
+    if type(b.rotation) ~= "table" then b.rotation = { base.rotation[1] or 0, base.rotation[2] or 0, base.rotation[3] or 0 } end
+    if type(b.scale) ~= "number" then b.scale = base.scale end
+    return b
+end
+
+local placementCfg
+placementCfg = function(key, placementType, onBody)
+    if onBody then
+        return onSuitCfg(placementCfg(key, placementType), placementType)
+    end
     local s = slotCfg(key)
     if placementType == nil then return s end
     if type(s.byType) ~= "table" then s.byType = {} end
@@ -149,7 +170,7 @@ end
 -- Dev panel: the offsets the sliders edit for this slot right now, and the placement type they belong to (nil for
 -- the normal slots).
 function M.placementCfg(key)
-    return placementCfg(key, currentType[key]), currentType[key]
+    return placementCfg(key, currentType[key], bodyFrame.get() ~= nil), currentType[key]
 end
 
 -- External slots: provider() -> source, or nil + a status note. source = {
@@ -651,9 +672,11 @@ local function createParts(pawn, component, path)
         local ok, err = pcall(function()
             -- The loose round and its ejected case (SM_wpn_udp_SM_bullet / _bullet_shell on jnt_bullet /
             -- jnt_bullet_shell) only make sense under the weapon's animation: in the copy's reference pose they
-            -- hang next to the gun (first visible run, 2026-10-12).
+            -- hang next to the gun (first visible run, 2026-10-12). The same for the Rhino's speedloader, whose inner part
+            -- the game leaves visible (2026-12-29).
             local socket = string.lower(part.socket or "")
-            if string.find(socket, "bullet", 1, true) ~= nil or string.find(socket, "shell", 1, true) ~= nil then
+            if string.find(socket, "bullet", 1, true) ~= nil or string.find(socket, "shell", 1, true) ~= nil
+                or string.find(socket, "loader", 1, true) ~= nil then
                 skipped = skipped + 1
                 return
             end
@@ -783,14 +806,26 @@ end
 
 -- K2_SetRelative...: plain writes to the Relative* properties only reach the world transform (and the renderer)
 -- when the parent next moves, which left a freshly placed item at the anchor's origin for a frame
+local STEP = 0.3 -- cm; the hips move a little against the chest all the time
 local function place(key, zoneKey, item)
     local set = Config.sittingExperience and zonesSitting or zonesStanding
     local zone = set[zoneKey]
     if zone == nil then return end
-    local s = placementCfg(key, item.placementType)
-    local lx = (zone.minX + zone.maxX) / 2 + (s.location[1] or 0)
-    local ly = (zone.minY + zone.maxY) / 2 + (s.location[2] or 0)
-    local lz = (zone.minZ + zone.maxZ) / 2 + (s.location[3] or 0)
+    local frame = bodyFrame.get()
+    local point = frame ~= nil and frame.points[key] or nil
+    local s = placementCfg(key, item.placementType, point ~= nil)
+    local lx, ly, lz
+    if point ~= nil then
+        lx, ly, lz = point[1] + s.location[1], point[2] + s.location[2], point[3] + s.location[3]
+        zone.itemAt = { lx, ly, lz }
+        lz = lz + frame[bodyFrame.regionOf(zone.name)] - frame.chest -- the anchor is at chest height
+        local last = item.placed
+        if last ~= nil and math.abs(last[1] - lx) < STEP and math.abs(last[3] - lz) < STEP then lx, lz = last[1], last[3] end
+    else
+        lx = (zone.minX + zone.maxX) / 2 + (s.location[1] or 0)
+        ly = (zone.minY + zone.maxY) / 2 + (s.location[2] or 0)
+        lz = (zone.minZ + zone.maxZ) / 2 + (s.location[3] or 0)
+    end
     local rp, ry, rr = s.rotation[1] or 0, s.rotation[2] or 0, s.rotation[3] or 0
     local scale = s.scale
     -- Placed once per change (zone set, slider offsets, placement type): the anchor carries the item from there, so
@@ -1071,15 +1106,21 @@ uevrUtils.registerPostCalculateStereoViewCallback(function(device, view_index)
         return
     end
     pcall(function()
-        local loc = motionControllerActors:GetLocationByIndex(0)
-        local rot = motionControllerActors:GetRotationByIndex(0)
-        if loc == nil or rot == nil then return end
+        local loc, yaw = nil, nil
+        local frame = bodyFrame.get()
+        if frame ~= nil then
+            loc, yaw = { x = frame.x, y = frame.y, z = frame.chest }, frame.yaw
+        else
+            local rot = motionControllerActors:GetRotationByIndex(0)
+            loc, yaw = motionControllerActors:GetLocationByIndex(0), rot ~= nil and rot.y or nil
+        end
+        if loc == nil or yaw == nil then return end
         -- the second eye's pass sees the same HMD pose: write once per pose (not view_index == 0, which an alternating-eye
         -- render mode only runs every other frame)
         local w = lastAnchorWrite
-        if w.anchor == anchor and w.x == loc.x and w.y == loc.y and w.z == loc.z and w.yaw == rot.y then return end
-        anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.x, loc.y, loc.z, true), uevrUtils.rotator(0, rot.y, 0), false, reusable_hit_result, false)
-        w.anchor, w.x, w.y, w.z, w.yaw = anchor, loc.x, loc.y, loc.z, rot.y
+        if w.anchor == anchor and w.x == loc.x and w.y == loc.y and w.z == loc.z and w.yaw == yaw then return end
+        anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.x, loc.y, loc.z, true), uevrUtils.rotator(0, yaw, 0), false, reusable_hit_result, false)
+        w.anchor, w.x, w.y, w.z, w.yaw = anchor, loc.x, loc.y, loc.z, yaw
     end)
 end)
 

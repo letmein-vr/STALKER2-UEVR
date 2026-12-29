@@ -1134,7 +1134,10 @@ local function handleCutscene2DMode()
             uevr.params.vr.set_mod_value("UI_FollowView", "false") -- Disable follow view
         else
             uevr.params.vr.set_mod_value("VR_AimMethod", aimMethodFor("1", "0"))     -- Restore HMD aim (IK: Game aim, as the old IK codebase)
-            uevr.params.vr.set_mod_value("UI_FollowView", "true")  -- Restore follow view
+            -- not under an open menu (the trade screen comes out of a conversation): its closing restores it
+            if not (gameState.inMenu or gameState.isInventoryPDA) then
+                uevr.params.vr.set_mod_value("UI_FollowView", "true")  -- Restore follow view
+            end
         end
         lastCutsceneAimState = isAnimPlaying
     end
@@ -1320,6 +1323,14 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                     -- Entering menu - switch to Game aim for fixed UI
                     uevr.params.vr.set_mod_value("VR_AimMethod", "0")  -- Game aim (fixed UI)
                     uevr.params.vr.set_mod_value("UI_FollowView", "false")  -- Game aim (fixed UI)
+                    -- IK Arms: the menu opens where the head points now, not where it pointed at the last recenter
+                    if isIKArmsMode() then
+                        local ok, turned = pcall(require("libs/input").recenterInPlace)
+                        pcall(function()
+                            uevr.params.functions.log_info("[Menu] opened in front of the head, forward moved by "
+                                .. (ok and turned ~= nil and string.format("%.0f deg", turned) or ("nothing: " .. tostring(turned))))
+                        end)
+                    end
                     -- print("Menu opened - switched to Game aim method (0)")
                     _G.menuExitEnforceTicks = 0  -- cancel any pending HMD re-assertion
                     -- settings saved during play were deferred (Config:requestSave): write them now, the world
@@ -1636,9 +1647,18 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                                 -- angle whenever the component was reused. Zero it on every change here;
                                 -- the deferred grip registration (>= 1 tick later) re-applies any
                                 -- firearm-specific rotation on top.
+                                -- (2026-12-29) Not zero but its own for a melee / throwable item: basic.lua writes that
+                                -- only after this frame's placing, and an item is up to 28 cm away from its pivot - for
+                                -- one frame it stood turned by 30 - 45 degrees, with the IK arm holding it in front of
+                                -- the face.
                                 pcall(function()
+                                    local user = _G.weaponMeshUserOffset
+                                    local r = user ~= nil and user.rotation or { 0, 0, 0 }
                                     local st = UEVR_UObjectHook.get_or_add_motion_controller_state(currentWeaponMesh)
-                                    if st then st:set_rotation_offset(Vector3f.new(0, 0, 0)) end
+                                    if st then
+                                        st:set_rotation_offset(Vector3f.new(math.rad(r[1] or 0), math.rad(r[2] or 0),
+                                            math.rad(r[3] or 0)))
+                                    end
                                 end)
                             end
 
@@ -2900,17 +2920,13 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
         if _G.setHandsMode ~= nil then _G.setHandsMode(newHandsMode) else Config.handsMode = newHandsMode end
     end
     if (Config.handsMode or 1) == 2 then
-        local fullBodyChanged, newFullBody = imgui.checkbox("IK Full Body (show body/legs)", Config.ikFullBody == true)
+        local fullBodyChanged, newFullBody = imgui.checkbox("Show my body and legs", Config.ikFullBody == true)
         if fullBodyChanged then Config.ikFullBody = newFullBody; changed = true end
         if Config.ikFullBody == true then
-            local smoothChanged, newSmooth = imgui.slider_float("IK Full Body Shoulder Smoothing (s, 0 = off)", Config.ikFullBodyShoulderSmoothing or 0.35, 0.0, 1.0)
-            if smoothChanged then Config.ikFullBodyShoulderSmoothing = newSmooth; changed = true end
-            local heightChanged, newHeight = imgui.slider_float("IK Full Body Shoulder Height (cm, negative = lower)", Config.ikFullBodyShoulderHeight or 0.0, -30.0, 30.0)
-            if heightChanged then Config.ikFullBodyShoulderHeight = newHeight; changed = true end
-            local widthChanged, newWidth = imgui.slider_float("IK Full Body Shoulder Width (cm per side, negative = narrower)", Config.ikFullBodyShoulderWidth or 0.0, -15.0, 15.0)
-            if widthChanged then Config.ikFullBodyShoulderWidth = newWidth; changed = true end
-            local forwardChanged, newForward = imgui.slider_float("IK Full Body Shoulder Forward (cm, negative = back)", Config.ikFullBodyShoulderForward or 0.0, -20.0, 20.0)
-            if forwardChanged then Config.ikFullBodyShoulderForward = newForward; changed = true end
+            local forwardChanged, newForward = imgui.slider_float("Body forward (cm, negative = back)", Config.ikBodyForward or -6.0, -25.0, 10.0)
+            if forwardChanged then Config.ikBodyForward = newForward; changed = true end
+            local upChanged, newUp = imgui.slider_float("Shoulder height (cm, negative = lower)", Config.ikBodyUp or 0.0, -15.0, 15.0)
+            if upChanged then Config.ikBodyUp = newUp; changed = true end
         end
     end
 
@@ -3720,7 +3736,8 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
 
         -- Items shown on the body (stalker2/body_items.lua). On/off lives in Gestures Toggles.
         if imgui.tree_node("Items On Body (placement)") then
-            imgui.text("Each item sits at the centre of its gesture zone plus these offsets.")
+            imgui.text("Each item sits at the centre of its gesture zone plus these offsets. With the body")
+            imgui.text("shown (IK Arms) it hangs on the body, with offsets of its own from the holster point.")
             imgui.text("Location: X forward, Y right, Z up (cm). An item appears once it has been drawn.")
             for _, slot in ipairs(bodyItems.SLOTS) do
                 if imgui.tree_node(slot.label) then

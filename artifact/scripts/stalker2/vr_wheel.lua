@@ -19,6 +19,7 @@ local gestureKeys = require("stalker2.gesturekeys")
 local haptics = require("stalker2.haptics")
 local gameState = require("stalker2.gamestate")
 local assets = require("stalker2.assets")
+local grenadeType = require("stalker2.grenade_type")
 
 local M = {}
 
@@ -1002,6 +1003,9 @@ end
 -- flat swap). The VR wheel withholds the stick, so the game's hover never gets there: B on the hovered grenade wedge
 -- sets HoveredSlot to the grenade slot itself, calls ChangeAmmoType, and puts the old hover back once the swap has
 -- been read (so a later B on the centre is the weapon's ammo again). The hover stays on the wedge for more presses.
+-- That changes only what the game's wheel shows: once it is shut the old type is back, whatever is hovered or selected
+-- (2026-12-29). stalker2/grenade_type.lua makes it so afterwards; `grenadeWanted` = the type the wedge was left on.
+local grenadeAtOpen, grenadeWanted = nil, nil -- icon names
 local grenadeReadAt = {}       -- os.clock() times at which to read the grenade wedge again
 local grenadeEntryIndex = nil  -- index of the swapped wedge in ringSlots.inner
 local savedHover = nil         -- { slot = previous HoveredSlot } while ours is set
@@ -1023,6 +1027,7 @@ end
 local function swapGrenade(e, index, now)
     local slot = view["W_ItemSelectorSlot" .. e.slotIndex]
     if slot == nil then log("grenade type: no slot " .. tostring(e.slotIndex)) return end
+    if grenadeAtOpen == nil then grenadeAtOpen = textureName(e.texture) end
     if savedHover == nil then savedHover = { slot = view.HoveredSlot } end
     view.HoveredSlot = slot
     local ok, err = pcall(function() view:ChangeAmmoType() end)
@@ -1041,6 +1046,7 @@ local function readGrenadeWedge(last)
         e.name = itemName(textureName(e.texture), SLOT_NAMES[5])
         e.label = e.name
         e.text = readText(slot.GrenadeText) or ""
+        grenadeWanted = textureName(e.texture)
     end)
     ui.refreshInner(grenadeEntryIndex)
     if last then
@@ -1098,6 +1104,7 @@ local function updateCentre(now)
 end
 
 local function closeRing()
+    if grenadeReadAt[1] ~= nil then pcall(readGrenadeWedge, false) end -- let go right after the press
     restoreHover()
     ringSlots = nil
     grenadeReadAt, grenadeEntryIndex = {}, nil
@@ -1147,6 +1154,7 @@ function M.update()
 
     updatePreview()
     resolveInputDeviceSubsystem()
+    grenadeType.update()
 
     -- HUD blur behind the wheel: off while the button is held or the wheel is open
     if isEnabled() then setBlurHidden(lbDown or isOpen) elseif blurHidden then setBlurHidden(false) end
@@ -1198,6 +1206,8 @@ function M.update()
         if previewShown then closeRing() previewShown = false end
         isOpen = true
         choice = nil
+        grenadeAtOpen, grenadeWanted = nil, nil
+        grenadeType.cancel() -- the wheel shows the type there is
         readAt = now + READ_DELAY_S
     elseif not open and isOpen then
         isOpen = false
@@ -1209,12 +1219,18 @@ function M.update()
         log("CLOSE" .. (choice and (" choice " .. fmt(choice.label)) or ""))
         -- the vanilla wheel is shut: now the keys act on the normal gameplay bindings
         if choice ~= nil and not choice.done and isEnabled() then
-            if choice.action.mode == "inwheel" then
+            if choice.kind == "slot" and choice.type == 5 and grenadeWanted ~= nil and grenadeWanted ~= grenadeAtOpen then
+                grenadeType.want(grenadeWanted, true)
+                grenadeWanted = nil
+            elseif choice.action.mode == "inwheel" then
                 log(choice.label .. ": missed (the wheel closed with the button)")
             else
                 pcall(performAfterClose, choice)
             end
         end
+        -- something else was chosen after the change: with the next grenade
+        if grenadeWanted ~= nil and grenadeWanted ~= grenadeAtOpen then grenadeType.want(grenadeWanted, false) end
+        grenadeAtOpen, grenadeWanted = nil, nil
         choice = nil
     end
 
@@ -1278,6 +1294,8 @@ function M.getData() return lastData end
 
 -- level change / save load: never touch old references
 function M.onLevelChange()
+    grenadeType.cancel()
+    grenadeAtOpen, grenadeWanted = nil, nil
     view = nil
     quickPanel = nil
     blur = nil

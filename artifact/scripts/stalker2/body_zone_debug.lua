@@ -9,6 +9,7 @@
 --     stale again the markers will visibly float away from your head instead of lying to you;
 --   * a small sphere at the centre of every body zone of the active set (standing / sitting);
 --   * a full-size box for the zone currently selected in the dev panel.
+-- With the body shown in IK Arms the zones are on it, not at the head (stalker2/body_frame.lua): the anchor goes there.
 -- The zone tables are mutated in place (BodyZoneGesture:EvaluateInternal reads minX..maxZ every
 -- tick), so slider edits take effect immediately. "Save" persists them to settings.json under
 -- Config.bodyZoneOverrides[set][zoneKey]; "Reset" restores the values the zone files shipped with.
@@ -18,6 +19,7 @@ local hands = require("libs/hands")
 local motionControllerActors = require("gestures.motioncontrolleractors")
 local LocationGestures = require("gestures.locationgesture")
 local GripGesture = require("stalker2.gripgesture")
+local bodyFrame = require("stalker2.body_frame")
 local zonesStanding = require("gestures.bodyzone")
 local zonesSitting = require("gestures.bodyzonesitting")
 require("Config.CONFIG")
@@ -210,20 +212,26 @@ local function createMesh(pawn, mesh, alpha)
     return component
 end
 
-local function placeMarker(component, zone)
+-- height of a zone relative to the anchor, which is at chest height on the body
+local function zoneLift(zone, frame)
+    local region = frame ~= nil and bodyFrame.regionOf(zone.name) or nil
+    return region ~= nil and frame[region] - frame.chest or 0
+end
+
+local function placeMarker(component, zone, frame)
     component.RelativeLocation.X = (zone.minX + zone.maxX) / 2
     component.RelativeLocation.Y = (zone.minY + zone.maxY) / 2
-    component.RelativeLocation.Z = (zone.minZ + zone.maxZ) / 2
+    component.RelativeLocation.Z = (zone.minZ + zone.maxZ) / 2 + zoneLift(zone, frame)
     local s = MARKER_DIAMETER_CM / 100.0
     component.RelativeScale3D.X = s
     component.RelativeScale3D.Y = s
     component.RelativeScale3D.Z = s
 end
 
-local function placeBox(component, zone)
+local function placeBox(component, zone, frame)
     component.RelativeLocation.X = (zone.minX + zone.maxX) / 2
     component.RelativeLocation.Y = (zone.minY + zone.maxY) / 2
-    component.RelativeLocation.Z = (zone.minZ + zone.maxZ) / 2
+    component.RelativeLocation.Z = (zone.minZ + zone.maxZ) / 2 + zoneLift(zone, frame)
     component.RelativeScale3D.X = math.max(0.01, (zone.maxX - zone.minX) / 100.0)
     component.RelativeScale3D.Y = math.max(0.01, (zone.maxY - zone.minY) / 100.0)
     component.RelativeScale3D.Z = math.max(0.01, (zone.maxZ - zone.minZ) / 100.0)
@@ -318,16 +326,21 @@ function M.update()
         local loc = motionControllerActors:GetLocationByIndex(0)
         local rot = motionControllerActors:GetRotationByIndex(0)
         if loc == nil or rot == nil then return end
-        anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.x, loc.y, loc.z), uevrUtils.rotator(0, rot.y, 0), false, reusable_hit_result, false)
+        local frame = bodyFrame.get()
+        if frame ~= nil then
+            anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(frame.x, frame.y, frame.chest), uevrUtils.rotator(0, frame.yaw, 0), false, reusable_hit_result, false)
+        else
+            anchor:K2_SetWorldLocationAndRotation(uevrUtils.vector(loc.x, loc.y, loc.z), uevrUtils.rotator(0, rot.y, 0), false, reusable_hit_result, false)
+        end
 
         local set = zoneSets()[builtForSet]
         for key, marker in pairs(markers) do
-            placeMarker(marker, set[key])
+            placeMarker(marker, set[key], frame)
             setShown(marker, true)
         end
         local selected = set[primaryZoneKey()]
         if selected ~= nil then
-            placeBox(selectionBox, selected)
+            placeBox(selectionBox, selected, frame)
             setShown(selectionBox, true)
         end
     end)
@@ -410,7 +423,7 @@ function M.drawUI()
 
     imgui.separator()
     imgui.text("Body zones (" .. setName .. " set). Frame: X forward, Y right, Z up,")
-    imgui.text("in cm from the headset, yaw only (head pitch/roll ignored).")
+    imgui.text("in cm from the headset, yaw only (head pitch/roll ignored). With the body shown: from the body.")
 
     local visChanged, newVisible = imgui.checkbox("Show body zone markers + selected zone box", visible)
     if visChanged then M.setVisible(newVisible) end

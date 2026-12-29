@@ -31,6 +31,7 @@
 -- statusText(), forgetLearned(), onLevelChange().
 
 local uevrUtils = require("libs/uevr_utils")
+local assets = require("stalker2.assets")
 local controllers = require("libs/controllers")
 local Config = require("Config.CONFIG") -- dot-form: see ptm_manual_reload.lua
 local gameState = require("stalker2.gamestate")
@@ -294,7 +295,8 @@ end
 -- ---------------------------------------------------------------------------------------
 -- Spent shells: thrown copies of the game's shell mesh, simulated here
 -- ---------------------------------------------------------------------------------------
-local smClass, shellSound, akStatics = nil, nil, nil
+local smClass, akStatics = nil, nil
+local SHELL_SOUND_ASSET = "AkAudioEvent /Game/_STALKER2/Audio/WwiseAudio/Events/Weapons/Weapon_Related/Bullets/SFX_Shell_Collision.SFX_Shell_Collision"
 
 local function destroyShell(s)
     if s.destroy ~= nil then pcall(s.destroy) return end -- dropComponent: the owner knows its parts
@@ -304,12 +306,14 @@ end
 local function playShellSound(loc)
     if not SHELL_SOUND then return end
     local ok, err = pcall(function()
-        if shellSound == nil then
-            shellSound = uevrUtils.find_required_object(
-                "AkAudioEvent /Game/_STALKER2/Audio/WwiseAudio/Events/Weapons/Weapon_Related/Bullets/SFX_Shell_Collision.SFX_Shell_Collision") or false
+        if akStatics == nil then
             akStatics = uevrUtils.find_default_instance("Class /Script/AkAudio.AkGameplayStatics") or false
         end
-        if shellSound == false or akStatics == false then return end
+        if akStatics == false or not assets.quick() then return end
+        -- Asked for every time, never kept (2026-12-29): the game unloads it, e.g. with a save load, and the first casing
+        -- after that made the game read a freed object - a fault in the middle of the game's code, caught by UEVR.
+        local shellSound = assets.find(SHELL_SOUND_ASSET)
+        if shellSound == nil then return end
         akStatics:PostEventAtLocation(shellSound, uevrUtils.vector(loc.X, loc.Y, loc.Z), uevrUtils.rotator(0, 0, 0),
             uevrUtils.get_world())
     end)
