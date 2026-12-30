@@ -97,6 +97,7 @@ Config = {
 	scopeBrightnessAmplifier = 1.0,
 	scopeExposureBias = 0.0,          -- scope picture exposure in stops (world exposure: picture gain; else the capture's AutoExposureBias); per-scope via scopeProfiles.scopeExposureBias
 	scopeBrightnessMigratedToneMapped = false, -- one-shot: reset per-scope brightness after the capture-source change (see migration at end of file)
+	scopeHaze = 0.45,                 -- the sky's share in the fog seen through scopes and binoculars; 1 = as the game has it, a milky veil (stalker2/scope_haze.lua)
 	scopeWorldExposure = true,        -- scope picture in the world's light units (raw scene light, fixed exposure): the main exposure treats it like the world, brightness ~1 everywhere
 	scopeBrightnessMigratedWorldExposure = false, -- one-shot: reset per-scope brightness/bias tuned for the old tonemapped picture (migration at end of file)
 	redDotBrightness = 150.0,
@@ -175,6 +176,8 @@ Config = {
         haptics = true,
         discSeparation = 6.8,                  -- cm between discs when a model has no per-eye bones
         exposureBias = 0.0,                    -- capture AutoExposureBias override (stops, pre-tonemap); per model via profiles
+        worldExposure = true,                  -- picture in the world's light, as scopeWorldExposure does for scopes
+        worldBrightness = 1.0,                 -- brightness while worldExposure is on; per model via profiles
         profiles = {},                         -- per skeletal-asset tuning: [SK_DevBinocular_0N] = {captureLocation, ..., zoomFOVs}
     },
     -- Grip-gesture timing tolerances in seconds (stalker2/gripgesture.lua, tunable in the dev panel)

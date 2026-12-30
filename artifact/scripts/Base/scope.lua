@@ -4,6 +4,7 @@ local utils = require("common.utils")
 local GameState = require("stalker2.gamestate")
 local controllers = require("libs/controllers")  -- cached at module level (was inside hot function)
 local uevrUtils = require("libs/uevr_utils")
+local scopeHaze = require("stalker2.scope_haze")
 local api = uevr.api
 
 -- Record the moment this script was loaded (or reloaded after inject).
@@ -846,7 +847,7 @@ function ScopeController:spawn_scene_capture_component(world, owner, pos, fov, r
     self.scene_capture_component = comp
     self.scc_capture_state = nil  -- let update_scope_state apply the correct capture flags
     self.scc_inactive_frames = 0  -- a new camera starts its own idle count (the old one ran on while none existed)
-    setp(comp, "bCaptureEveryFrame", true)
+    setp(comp, "bCaptureOnMovement", true) -- not "every frame", see update_scope_state
     scc_log("created")
     diag("[Scope-Diag] spawn_scene_capture_component: EXIT")
 end
@@ -1483,8 +1484,10 @@ end
 
 -- Roll of the scope camera around its view axis: the cylinder's UV layout needs 90, the scope glass's 90 less
 -- (picture on the glass came out turned 90 degrees, 2026-10-17); Config.pipGlassCaptureRoll trims it per setup.
+-- Goes by what carries the picture, not by the setting alone: a scope without usable glass falls back to the cylinder,
+-- and its picture lay on its side (2026-12-30, from optimumbox/STALKER2-UEVR).
 function ScopeController:capture_roll()
-    if Config.pipOnGlass ~= false then return tonumber(Config.pipGlassCaptureRoll) or 0.0 end
+    if Config.pipOnGlass ~= false and self.on_glass ~= false then return tonumber(Config.pipGlassCaptureRoll) or 0.0 end
     return 90.0
 end
 
@@ -1993,7 +1996,10 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
                 pcall(function()
                     -- Property names carry the 'b' prefix (the unprefixed spelling used here until
                     -- 2026-09-23 was a silent no-op inside pcall).
-                    self.scene_capture_component.bCaptureEveryFrame = true
+                    -- "Every frame" stays off (2026-12-30, from optimumbox/STALKER2-UEVR): it follows the component's
+                    -- tick, which the game slows down (optimumbox measured ten a second), and while it is on the engine
+                    -- ignores the movement flag. The camera moves with the gun, so movement means every frame.
+                    self.scene_capture_component.bCaptureEveryFrame = false
                     self.scene_capture_component.bCaptureOnMovement  = true
                 end)
             end
@@ -2028,13 +2034,17 @@ function ScopeController:update_scope_state(pawn, weapon_mesh)
     -- picture on the scope glass: drives the glass and hides the cylinder (one visibility write per frame, no toggling)
     local okGlass, glassShown = pcall(function() return self:update_glass_picture(current_scope_state) end)
     glassShown = okGlass and glassShown == true
+    if current_scope_state then
+        self.on_glass = glassShown -- what carries the picture, for capture_roll
+        if utils.validate_object(self.scene_capture_component) then scopeHaze.keep() end
+    end
     if self.scope_plane_component ~= nil then
         local cylinderShown = current_scope_state and not glassShown
         self:set_shown_cached("cylinder", self.scope_plane_component, cylinderShown)
     end
     if self.scene_capture_component ~= nil then
         self:set_shown_cached("scc", self.scene_capture_component, current_scope_state)
-        -- the capture roll follows the picture-on-glass setting (panel changes apply live)
+        -- the capture roll follows what carries the picture (panel changes apply live)
         local roll = self:capture_roll()
         if self.capture_roll_applied ~= nil and self.capture_roll_applied ~= roll then
             self.capture_roll_applied = roll
@@ -2674,6 +2684,7 @@ function ScopeController:Reset(world_gone)
     self.glass_pic_key = nil
     self:release_glass_keepalive()
     self.capture_roll_applied = nil
+    self.on_glass = nil
     self.scene_capture_component = nil
     self.render_target = nil
     self.pipDeferFrames = 0     -- Ensure a fresh defer is computed on the next equip cycle

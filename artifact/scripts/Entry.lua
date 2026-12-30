@@ -4008,6 +4008,10 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
                 if scopeController then pcall(function() scopeController:SetScopeExposureBias() end) end
             end
 
+            -- Fog in scope and binocular pictures (stalker2/scope_haze.lua); takes effect within 2 s while one is shown.
+            local hzChanged, hzVal = imgui.slider_float("Fog in scopes and binoculars (1 = milky)", Config.scopeHaze or 0.45, 0.0, 1.0, "%.2f")
+            if hzChanged then Config.scopeHaze = hzVal; changed = true end
+
             local bMax = Config.scopeWorldExposure ~= false and 10.0 or 100.0
             local bChanged, nB = imgui.slider_float("Scope Brightness", Config.scopeBrightnessAmplifier, 0.0, bMax, "%.2f")
             if bChanged then Config.scopeBrightnessAmplifier = nB; changed = true end

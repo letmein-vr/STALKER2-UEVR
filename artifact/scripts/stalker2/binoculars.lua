@@ -17,7 +17,7 @@
 --     face physically fills the view and lowering them shrinks it to a window. Never head-locked.
 --   * Zoom = discrete capture-FOV steps (profile.zoomFOVs), R3 (right stick click) cycles
 --     1 -> 2 -> 3 -> 1 while held, one short haptic per step.
---   * Gating: capture runs (bCaptureEveryFrame) while a lens is within sleepDistance of the HMD and
+--   * Gating: capture runs (bCaptureOnMovement) while a lens is within sleepDistance of the HMD and
 --     stops beyond it (discs just hold the last frame). Manual CaptureScene() from Lua is a no-op
 --     on this build.
 --
@@ -31,6 +31,7 @@
 local utils = require("common.utils")
 local uevrUtils = require("libs/uevr_utils")
 local controllers = require("libs/controllers")
+local scopeHaze = require("stalker2.scope_haze")
 require("Config.CONFIG")
 
 local M = {}
@@ -96,12 +97,14 @@ local PROFILE_DEFAULTS = {
     discSeparation = 6.8,                    -- cm between discs when they share one anchor bone
     brightness = 1.0,
     exposureBias = 0.0,                      -- capture AutoExposureBias override (stops, pre-tonemap)
+    worldBrightness = 1.0,                   -- used instead of the two above while worldExposure is on
     zoomFOVs = { 20.0, 10.0, 5.0 },          -- capture FOV per zoom step (deg), widest first
     zoomIndex = 1,
 }
 -- Global settings.
 local GLOBAL_DEFAULTS = {
     enabled = true,
+    worldExposure = true,                    -- picture in the world's light, as Config.scopeWorldExposure does for scopes
     sleepDistance = 60.0,                    -- cm lens->HMD: stop capturing beyond this
     textureSize = 512,
     screenPercentage = 50.0,
@@ -309,11 +312,12 @@ end
 
 local function applyBrightness()
     local p = prof()
+    local gain = cfg().worldExposure ~= false and p.worldBrightness or p.brightness
     for _, mid in ipairs(discMaterials) do
         if valid(mid) then
             pcall(function()
                 mid:SetVectorParameterValue(uevrUtils.fname_from_string("Color"),
-                    uevrUtils.color_from_rgba(p.brightness, p.brightness, p.brightness, 1.0))
+                    uevrUtils.color_from_rgba(gain, gain, gain, 1.0))
             end)
         end
     end
@@ -343,6 +347,22 @@ local function createDisc(index, rt)
     return comp
 end
 
+-- The lenses glow in the world, so the main view's exposure acts on them like on everything else, and a tonemapped 0..1
+-- picture is thousands of times darker than daylight. So the capture gives out the world's raw light at a fixed exposure,
+-- as the scope does (Base/scope.lua, apply_capture_exposure). 2026-12-30, from optimumbox/STALKER2-UEVR.
+local function setExposure(comp)
+    local world = cfg().worldExposure ~= false
+    setp(comp, "CaptureSource", world and 1 or 8) -- SCS_SceneColorHDRNoAlpha / SCS_FinalColorHDR (tonemapped, own auto-exposure)
+    setpp(comp, "bOverride_AutoExposureMethod", world)
+    if world then setpp(comp, "AutoExposureMethod", 2) end -- AEM_Manual
+    setpp(comp, "bOverride_AutoExposureApplyPhysicalCameraExposure", world)
+    if world then setpp(comp, "AutoExposureApplyPhysicalCameraExposure", false) end
+    -- Bias: brightness in stops before tonemapping (the disc Color multiplier only scales the finished picture and
+    -- clips to white). None in the world's light.
+    setpp(comp, "bOverride_AutoExposureBias", true)
+    setpp(comp, "AutoExposureBias", world and 0.0 or tonumber(prof().exposureBias) or 0.0)
+end
+
 local function createCapture(rt)
     local c = cfg()
     local p = prof()
@@ -360,7 +380,6 @@ local function createCapture(rt)
     setp(comp, "bUseRayTracingIfEnabled", false)
     setp(comp, "bAlwaysPersistRenderingState", true)
     setp(comp, "bEnableVolumetricCloudsCapture", false)
-    setp(comp, "CaptureSource", 8) -- SCS_FinalColorHDR: tonemapped, carries auto-exposure
 
     setpp(comp, "bOverride_MotionBlurAmount", true)
     setpp(comp, "MotionBlurAmount", 0.0)
@@ -374,10 +393,7 @@ local function createCapture(rt)
     setpp(comp, "LensFlareIntensity", 0.0)
     setpp(comp, "bOverride_VignetteIntensity", true)
     setpp(comp, "VignetteIntensity", 0.0)
-    -- Exposure bias: pre-tonemap brightness in stops (the disc Color multiplier only scales the
-    -- already-tonemapped image and clips to white).
-    setpp(comp, "bOverride_AutoExposureBias", true)
-    setpp(comp, "AutoExposureBias", tonumber(p.exposureBias) or 0.0)
+    setExposure(comp)
 
     local sp = math.max(25.0, math.min(100.0, tonumber(c.screenPercentage) or 50.0))
     if sp < 100.0 then
@@ -431,11 +447,7 @@ local function applyCaptureTransform()
 end
 
 local function applyExposure()
-    local p = prof()
-    if valid(captureComponent) then
-        setpp(captureComponent, "bOverride_AutoExposureBias", true)
-        setpp(captureComponent, "AutoExposureBias", tonumber(p.exposureBias) or 0.0)
-    end
+    if valid(captureComponent) then setExposure(captureComponent) end
 end
 
 local function applyZoom()
@@ -559,7 +571,7 @@ local function lensDistanceToHMD()
     return best
 end
 
--- Capture policy: bCaptureEveryFrame while the lenses are within sleepDistance of the HMD, off
+-- Capture policy: bCaptureOnMovement while the lenses are within sleepDistance of the HMD, off
 -- beyond it (the discs then just hold the last frame). Manual CaptureScene() calls from Lua were
 -- tried for a reduced-rate mid band and produced nothing on this build, so the only reliable
 -- lever is the flag.
@@ -567,7 +579,8 @@ local function setCaptureMode(mode)
     if mode == captureMode then return end
     captureMode = mode
     if not valid(captureComponent) then return end
-    setp(captureComponent, "bCaptureEveryFrame", mode ~= "far")
+    -- Not "every frame": the game slows that one down and it blocks this flag (see update_scope_state in Base/scope.lua).
+    setp(captureComponent, "bCaptureOnMovement", mode ~= "far")
 end
 
 local function updateGating()
@@ -627,6 +640,7 @@ function M.update(weaponMesh, weaponName, inMenu)
     end
 
     updateGating()
+    if captureMode == "near" then scopeHaze.keep() end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -743,6 +757,14 @@ function M.drawUI()
         if drag3("Right Disc Loc", p.discOffsetRight, 0.05, -20.0, 20.0) then changed = true; applyDiscTransforms() end
         if drag3("Right Disc Rot", p.discRotOffsetRight, 0.5, -180.0, 180.0, "rot") then changed = true; applyDiscTransforms() end
         imgui.tree_pop()
+    end
+    local world = cfg().worldExposure ~= false
+    local wCh, wv = imgui.checkbox("Picture uses the world's exposure (brightness ~1 in any light)##binoc", world)
+    if wCh then c.worldExposure = wv; world = wv; changed = true; applyExposure(); applyBrightness() end
+    if world then
+        local gCh, gv = imgui.slider_float("Brightness (world's exposure)##binoc", p.worldBrightness, 0.0, 10.0)
+        if gCh then p.worldBrightness = gv; changed = true; applyBrightness() end
+        imgui.text("The two below only count with the world's exposure off.")
     end
     local bCh, bv = imgui.slider_float("Brightness##binoc", p.brightness, 0.0, 100.0)
     if bCh then p.brightness = bv; changed = true; applyBrightness() end
