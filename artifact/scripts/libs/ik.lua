@@ -666,6 +666,13 @@ local function getSolverParams(rigId, solverId)
 	return paramManager:get({rigId, "solvers", solverId})
 end
 
+-- Optional: func(hand, loc, rot) may move the target of a hand that follows its controller (writes into loc), e.g. for a
+-- hand stopped by a wall.
+local controllerTargetFilter = nil
+function M.setControllerTargetFilter(func)
+	controllerTargetFilter = func
+end
+
 local function getControllerTarget(hand, controller)
 	local loc = nil
 	local rot = nil
@@ -677,6 +684,8 @@ local function getControllerTarget(hand, controller)
 			--rotate the worldspace controller rotation but the gunstock local space offset
 			rot = kismet_math_library:ComposeRotators(gunstockRotation, rot)
 		end
+
+		if controllerTargetFilter ~= nil and loc ~= nil and rot ~= nil then controllerTargetFilter(hand, loc, rot) end
 
 		-- local collisionLoc = collision.getLocation(hand == Handed.Right and "right_hand" or "left_hand")
 		-- if collisionLoc ~= nil then

@@ -1810,6 +1810,32 @@ uevr.params.sdk.callbacks.on_script_reset(function()
 	fingerBoneCache = {}
 end)
 
+function M.isIKActive() return ikDelegate ~= nil end
+
+-- Is the glove on its controller, at rest?
+function M.isOnController(hand)
+	if ikDelegate or handBlends[hand] ~= nil then return false end
+	local component = M.getHandComponent(hand, getComponentName(nil))
+	local controller = controllers.getController(hand, true)
+	if controller == nil or uevrUtils.getValid(component) == nil then return false end
+	local parent = component.AttachParent
+	return parent ~= nil and parent:get_address() == controller:get_address()
+end
+
+-- Draws the glove this far from its place on the controller (cm, in the controller's axes). Returns false when it is not on it.
+function M.setControllerOffset(hand, x, y, z)
+	if not M.isOnController(hand) then return false end
+	for name, components in pairs(handComponents) do
+		local component = components[hand]
+		if uevrUtils.getValid(component) ~= nil then
+			local base = handBaseTransforms[name] and handBaseTransforms[name][hand]
+			local loc = base and base.loc or {X = 0, Y = 0, Z = 0}
+			component:K2_SetRelativeLocation(uevrUtils.vector(loc.X + x, loc.Y + y, loc.Z + z), false, reusable_hit_result, false)
+		end
+	end
+	return true
+end
+
 -- Same result as attachHandToMesh, but the hand glides from where it currently is
 -- to the socket + offsets over `duration` seconds instead of snapping.
 function M.attachHandToMeshBlended(hand, mesh, socketName, rotationOffset, locationOffset, duration)

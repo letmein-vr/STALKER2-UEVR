@@ -32,6 +32,7 @@ gameState.meleeView = require("stalker2.melee_view") -- Hands mode: the view sta
 gameState.prepareAhead = require("stalker2.prepare_ahead") -- the VR wheel's picture and first lookups, before they are needed
 local rackSlide = require("stalker2.rack_slide") -- rack to chamber after an empty manual reload (driven by ptmReload)
 local gunAlign = require("stalker2.gun_align") -- the gun moved / turned in the hand by the player (placed in Base/basic.lua)
+local handCollision = require("stalker2.hand_collision") -- empty hands stop at surfaces and push loose things
 local handInteract = require("stalker2.hand_interact") -- things are used by the hand that touches them
 local unseenPeople = require("stalker2.unseen_people") -- people nobody can see update less often
 require("stalker2.aimed_shots") -- aimed spread + no aim assist, on / off for the plugin
@@ -1282,6 +1283,7 @@ uevr.sdk.callbacks.on_pre_engine_tick(
                 -- Physical knife melee swing detection (cheap: two controller reads per tick,
                 -- and only while the knife is the equipped item).
                 pcall(knifeMelee.on_pre_engine_tick, delta, currentWeaponName)
+                handCollision.setWeapon(currentWeaponName)
                 -- Physical grenade / bolt throws: hand velocity sampling, release handling, projectile hand-over.
                 pcall(physicalThrow.on_pre_engine_tick, delta, currentWeaponName)
                 pcall(staticGripLock.sync, currentWeaponName) -- after the throw module: it frees the hand
@@ -3111,6 +3113,19 @@ uevr.lua.add_script_panel("Stalker 2 VR", function()
             if c then Config.handInteractReach = v; changed = true end
             c, v = imgui.checkbox("Looking at things still works too##handInteract", Config.handInteractLook)
             if c then Config.handInteractLook = v; changed = true end
+            imgui.unindent(20)
+        end
+
+        c, v = imgui.checkbox("Empty Hands Stop at Walls and Objects", Config.handCollision)
+        if c then Config.handCollision = v; changed = true end
+        if Config.handCollision then
+            imgui.indent(20)
+            c, v = imgui.checkbox("Push Loose Objects##handCollision", Config.handPushObjects)
+            if c then Config.handPushObjects = v; changed = true end
+            if Config.handPushObjects then
+                c, v = imgui.slider_float("Push Strength##handCollision", tonumber(Config.handPushStrength) or 1.0, 0.2, 5.0)
+                if c then Config.handPushStrength = v; changed = true end
+            end
             imgui.unindent(20)
         end
 
