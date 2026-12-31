@@ -18500,6 +18500,264 @@
    "rig": "SK_m160",
    "version": 1
   },
+  "MG_fp_m701_bucklaunch_reload": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     0.0,
+     0.963,
+     0.0
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     79.241,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     45.686,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     0.0,
+     6.466,
+     0.0
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     85.985,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     -2.282,
+     54.365,
+     -3.788
+    ],
+    "jnt_l_hand_pinky_01": [
+     0.0,
+     13.796,
+     0.0
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     27.007,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     19.796,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     0.0,
+     14.488,
+     0.0
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     73.525,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     61.607,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -29.903,
+     38.78,
+     -125.967
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     29.169,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     48.247,
+     0.0
+    ]
+   },
+   "frames": 200,
+   "item": {
+    "bone": "gl:jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.106648,
+      "x": -0.15989,
+      "y": 0.107079,
+      "z": 0.975403
+     },
+     "t": {
+      "x": -7.938,
+      "y": -4.489,
+      "z": -3.68
+     }
+    },
+    "gripT": 0.631,
+    "hand": "left",
+    "how": "steady",
+    "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/attaches/BuckLauncher/SK_gl02_bucklaunch.SK_gl02_bucklaunch",
+    "meshLoc": [
+     0,
+     0,
+     0
+    ],
+    "meshRot": [
+     0,
+     0,
+     0
+    ],
+    "t0": 0.493,
+    "t1": 0.786,
+    "travel": 5.745
+   },
+   "launcher": true,
+   "launcherTimes": {
+    "bolt": {
+     "first": 2.7328,
+     "last": 3.1359,
+     "peak": 2.8401,
+     "travel": 10.1813
+    },
+    "length": 4.199999809265137,
+    "mag": {
+     "first": 0.7542,
+     "last": 2.2333,
+     "peak": 1.2169,
+     "travel": 51.0369
+    }
+   },
+   "montage": "MG_fp_m701_bucklaunch_reload",
+   "rig": "SK_m701",
+   "version": 1
+  },
+  "MG_fp_m701_bucklaunch_reload_tactical": {
+   "fingers": {
+    "jnt_l_hand_index_01": [
+     -0.385,
+     32.795,
+     -12.729
+    ],
+    "jnt_l_hand_index_02": [
+     0.0,
+     62.22,
+     0.0
+    ],
+    "jnt_l_hand_index_03": [
+     0.0,
+     26.147,
+     0.0
+    ],
+    "jnt_l_hand_middle_01": [
+     11.936,
+     65.533,
+     10.433
+    ],
+    "jnt_l_hand_middle_02": [
+     0.0,
+     42.754,
+     0.0
+    ],
+    "jnt_l_hand_middle_03": [
+     0.0,
+     -5.089,
+     0.0
+    ],
+    "jnt_l_hand_pinky_01": [
+     14.253,
+     49.218,
+     -6.714
+    ],
+    "jnt_l_hand_pinky_02": [
+     0.0,
+     58.524,
+     0.0
+    ],
+    "jnt_l_hand_pinky_03": [
+     0.0,
+     17.776,
+     0.0
+    ],
+    "jnt_l_hand_ring_01": [
+     13.344,
+     57.322,
+     -15.308
+    ],
+    "jnt_l_hand_ring_02": [
+     0.0,
+     43.457,
+     0.0
+    ],
+    "jnt_l_hand_ring_03": [
+     0.0,
+     5.973,
+     0.0
+    ],
+    "jnt_l_hand_thumb_01": [
+     -12.382,
+     33.423,
+     -91.083
+    ],
+    "jnt_l_hand_thumb_02": [
+     0.0,
+     19.832,
+     0.0
+    ],
+    "jnt_l_hand_thumb_03": [
+     0.0,
+     -11.213,
+     0.0
+    ]
+   },
+   "frames": 154,
+   "item": {
+    "bone": "gl:jnt_clip_base",
+    "grip": {
+     "q": {
+      "w": -0.162827,
+      "x": -0.13375,
+      "y": -0.664131,
+      "z": 0.717247
+     },
+     "t": {
+      "x": -3.427,
+      "y": 1.03,
+      "z": -12.161
+     }
+    },
+    "gripT": 1.631,
+    "hand": "left",
+    "how": "loose",
+    "mesh": "SkeletalMesh /Game/_STALKER2/SkeletalMeshes/weapons/attaches/BuckLauncher/SK_gl02_bucklaunch.SK_gl02_bucklaunch",
+    "meshLoc": [
+     0,
+     0,
+     0
+    ],
+    "meshRot": [
+     0,
+     0,
+     0
+    ],
+    "t0": 1.501,
+    "t1": 2.204,
+    "travel": 37.487
+   },
+   "launcher": true,
+   "launcherTimes": {
+    "length": 3.3333332538604736,
+    "mag": {
+     "first": 0.7481,
+     "last": 2.234,
+     "peak": 1.2241,
+     "travel": 50.9086
+    }
+   },
+   "montage": "MG_fp_m701_bucklaunch_reload_tactical",
+   "rig": "SK_m701",
+   "version": 1
+  },
   "MG_fp_m701_reload": {
    "fingers": {
     "jnt_l_hand_index_01": [

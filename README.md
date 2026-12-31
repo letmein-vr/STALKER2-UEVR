@@ -67,6 +67,7 @@ Perform actions by physically reaching to different parts of your body and squee
 * **Haptic Feedback:** Controllers vibrate when successfully interacting with a body zone or the flashlight/NVG.
 * **Keep Running:** Grabbing weapons, grenades, bolts, the detector or the PDA from your body no longer stops you while you walk or run.
 * **Use Things by Hand:** Doors, bodies and items are used by the hand that touches them, with **Grip** or the Interact button. Looking at things still works too. Options: **Use Things by Hand**, its reach, and whether looking still works.
+* **Solid Hands (default off):** Empty hands stop at walls, tables and doors instead of passing through, and can knock cans and light boxes about. Works in Hands and IK Arms. Options: **Empty Hands Stop at Walls and Objects**, then **Push Loose Objects** and **Push Strength**.
 * **Body Items:** See your grenade, detector, bolt, sidearm, knife and spare magazine on your body at their gesture zones. They hide while climbing and during scripted animations. The sidearm only shows once it has been drawn at least once, and grenades and bolts are only learned from being held.
 
 ### VR Selection Wheel
@@ -112,10 +113,12 @@ Enabled by default. Turn **Manual Reload** off in the options menu to use the ga
 * **PiP Scopes:** Picture-in-picture scope lenses; can be turned off in the options menu. The scope picture follows the game's own exposure, so it matches the light around you.
 * **Activation:** Two-hand the weapon and hold **Right Grip**. The scope appears when within 15cm of your eye.
 * **Brightness:** While looking through a PiP scope, rest your thumb on the **Left Thumb Rest** and push the **Right Thumbstick** up for brighter or down for darker (a light push makes fine changes). Saved per scope.
+* **Fog:** Scopes and binoculars no longer look through a milky veil. Slider in the options menu: **Fog in scopes and binoculars**.
 * **Reflex Scopes:** Enable **Custom Red Dot Reticule** in the options menu (off by default) for a dynamic red dot that moves with your line of sight through the scope (aiming is NOT perfect). Russian tube collimators show a red dot through clear glass that stays on target when your head moves (on by default).
 
 ### Immersive Animations & VR Hands
 * **Dynamic Grip:** Fingers automatically curl to the unique shape of weapons, bolts, or scanners, and uncurl smoothly when you put an item away or let go of a two-handed grip.
+* **Fingers Fit the Item:** When you pick something up, your fingers close on its actual shape: 159 items, from ammo boxes and medkits to bottles, food and guns.
 * **Consumables/Ladders/PDA:** VR hands disappear and the full body becomes visible during these animations.
 * **VR Hand Shadows:** Enables dynamic shadows for VR Hands (disabled by default).
 
@@ -128,6 +131,7 @@ Enabled by default. Turn **Manual Reload** off in the options menu to use the ga
 
 ### Menus & Cutscenes
 * **Static UI:** Menus, the inventory, trading, NPC conversations, and in-game cutscenes anchor in front of you to prevent head-sway, also after you have turned around in your room.
+* **Steady Camera (Hands mode):** Your view no longer moves with breathing or sprinting, and firing no longer turns it to the side. On by default; switch: **Stalker 2: Steady Camera** in UEVR's Camera settings.
 * **Note:** Cutscene anchoring can be jarring!
 * **2D Cutscene Toggle:** Experimental toggle option for 2D Screen cutscenes (tested on Quest 3 with Virtual Desktop only)
 * **Hide HUD:** Option to hide the game HUD.
