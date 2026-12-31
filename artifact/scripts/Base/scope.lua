@@ -959,6 +959,15 @@ function ScopeController:reset_material_to_standard()
     end
 end
 
+-- Glass on a scope that is not the eyepiece keeps the game's own material (2026-12-31): the 4x scope
+-- SM_as02_en_x4scope_1 has a light strip on top of its body (..._glass_top) and a separate front lens
+-- (..._glass_front), and the PiP picture showed on both. Every other scope has a single glass material.
+local function is_eyepiece_glass(material_name)
+    local nm = material_name:lower()
+    if not nm:find("glass", 1, true) then return false end
+    return not (nm:find("glass_top", 1, true) or nm:find("glass_front", 1, true))
+end
+
 -- Hide the scope glass lens by replacing its material slot with an invisible DMI.
 -- Must be called AFTER the SCC is fully initialised (i.e. after the deferred fire fires,
 -- or on weapon-swap when the SCC already exists). Safe to call multiple times — skips
@@ -996,7 +1005,7 @@ function ScopeController:hide_scope_glass(weapon_mesh)
                 if not already then
                     local par_ok, par = pcall(function() return sm.Parent end)
                     local par_name = (par_ok and par and uevrUtils.validate_object(par)) and par:get_fname():to_string() or ""
-                    if par_name:lower():find("glass") then
+                    if is_eyepiece_glass(par_name) then
                         -- Keep the game's own glass material ALIVE before replacing it (2026-10-17). The game's
                         -- optic code keeps writing its ADS switches into it; once the slot no longer references
                         -- it the GC frees it, and the next ADS wrote into freed memory -> "FMallocBinned2 Attempt to

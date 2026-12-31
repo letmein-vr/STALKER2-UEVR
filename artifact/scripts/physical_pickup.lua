@@ -22,6 +22,10 @@
         position synced to hand every tick so hook removal leaves item in place.
 --]]
 
+-- UEVR runs every file in scripts/ by itself, and Entry.lua requires this one: without this there were two of them, and both
+-- took hold of, moved and dropped every item.
+if _G.physicalPickupRuns ~= nil then return _G.physicalPickupRuns end
+
 local uevrUtils   = require("libs/uevr_utils")
 local controllers = require("libs/controllers")
 local gameState   = require("stalker2.gamestate")
@@ -1773,4 +1777,5 @@ pcall(function()
     end
 end)
 
+_G.physicalPickupRuns = M
 return M

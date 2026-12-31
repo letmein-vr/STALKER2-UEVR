@@ -1,3 +1,6 @@
+-- UEVR runs every file in scripts/ by itself, and Entry.lua requires this one: once is enough.
+if _G.montageWildcardRuns ~= nil then return _G.montageWildcardRuns end
+
 local uevrUtils = require("libs/uevr_utils")
 local pawnModule = require("libs/pawn")
 local hands = require("libs/hands")
@@ -113,4 +116,5 @@ pawnModule.registerIsArmBonesHiddenCallback(function()
     return nil
 end)
 
+_G.montageWildcardRuns = M
 return M

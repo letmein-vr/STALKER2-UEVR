@@ -3,6 +3,9 @@
 -- to objects/walls without being physically pushed back in VR.
 -- Overrides the game's tendency to reset it during item pickups.
 -- ---------------------------------------------------------------------------
+-- UEVR runs every file in scripts/ by itself, and Entry.lua requires this one: once a frame is enough.
+if _G.playerCollisionRuns ~= nil then return _G.playerCollisionRuns end
+
 local M = {}
 
 local TARGET_RADIUS = 20.0
@@ -22,4 +25,5 @@ uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
     end
 end)
 
+_G.playerCollisionRuns = M
 return M

@@ -34,7 +34,7 @@ local wasGripHeld = false  -- for rising-edge detection
 -- SendReloadKey() (without isReloading). Physical X presses never set this flag.
 local gestureFired = false
 
--- Cached result of BoxCompLH:IsOverlappingComponent(MagBox), updated once per
+-- Cached result of boxesTouch(BoxCompLH, MagBox), updated once per
 -- engine tick by M.updateOverlapState(). Both on_xinput_get_state and
 -- tryInterceptReload read this flag to gate manual reload activation.
 local handOverlapsMag = false
@@ -64,6 +64,56 @@ local function isAlive(obj)
     if obj == nil then return false end
     local ok, alive = pcall(function() return UEVR_UObjectHook.exists(obj) end)
     return ok and alive
+end
+
+-- The two boxes are only ever tested against each other. As collision objects that overlap everything, each move of the hand
+-- or the gun made the engine search the world around them (optimumbox measured 12-20 ms a frame in some places). So they
+-- have no collision, and the test is made here. (From optimumbox's STALKER2-UEVR fork.)
+local function withoutCollision(box)
+    if box == nil or box.SetGenerateOverlapEvents == nil then return end
+    box:SetGenerateOverlapEvents(false)
+    box:SetCollisionEnabled(0)
+end
+
+local HALF = 32.0 -- half the size of a new BoxComponent; neither box sets another
+
+-- The directions of a box in the world.
+local function boxAxes(box)
+    local f, r, u = box:GetForwardVector(), box:GetRightVector(), box:GetUpVector()
+    return { { f.X, f.Y, f.Z }, { r.X, r.Y, r.Z }, { u.X, u.Y, u.Z } }
+end
+
+-- Do two turned boxes touch? They do unless one of 15 directions separates them. d: from the middle of a to that of b;
+-- a, b: their directions; ha, hb: half their size along each.
+function M.orientedBoxesTouch(d, a, ha, b, hb)
+    local function dot(p, q) return p[1] * q[1] + p[2] * q[2] + p[3] * q[3] end
+    local function apart(n)
+        local reach = 0.0
+        for i = 1, 3 do reach = reach + ha[i] * math.abs(dot(a[i], n)) + hb[i] * math.abs(dot(b[i], n)) end
+        return math.abs(dot(d, n)) > reach + 1e-6
+    end
+    for i = 1, 3 do
+        if apart(a[i]) or apart(b[i]) then return false end
+    end
+    for i = 1, 3 do
+        for j = 1, 3 do
+            local p, q = a[i], b[j]
+            if apart({ p[2] * q[3] - p[3] * q[2], p[3] * q[1] - p[1] * q[3], p[1] * q[2] - p[2] * q[1] }) then return false end
+        end
+    end
+    return true
+end
+
+local function boxesTouch(a, b)
+    local pa, pb = a:K2_GetComponentLocation(), b:K2_GetComponentLocation()
+    local d = { pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z }
+    local sa, sb = a:K2_GetComponentScale(), b:K2_GetComponentScale()
+    local ha = { HALF * math.abs(sa.X), HALF * math.abs(sa.Y), HALF * math.abs(sa.Z) }
+    local hb = { HALF * math.abs(sb.X), HALF * math.abs(sb.Y), HALF * math.abs(sb.Z) }
+    -- Almost always they are far apart.
+    local far = math.sqrt(ha[1] ^ 2 + ha[2] ^ 2 + ha[3] ^ 2) + math.sqrt(hb[1] ^ 2 + hb[2] ^ 2 + hb[3] ^ 2)
+    if d[1] ^ 2 + d[2] ^ 2 + d[3] ^ 2 > far * far then return false end
+    return M.orientedBoxesTouch(d, boxAxes(a), ha, boxAxes(b), hb)
 end
 
 -- Engine's default StaticMesh Cube (/Engine/BasicShapes/Cube.Cube) is 100uu across
@@ -282,8 +332,8 @@ function M.init(pawn, left_hand_comp)
 
     -- Always destroy the existing BoxCompLH before recreating.
     -- Do NOT skip if isAlive: after a level load the old component can still be alive
-    -- in GUObjectArray (GC is deferred) but orphaned from the destroyed world, causing
-    -- IsOverlappingComponent() to silently return false every tick.
+    -- in GUObjectArray (GC is deferred) but orphaned from the destroyed world: it never
+    -- meets the magazine box again.
     if BoxCompLH ~= nil then
         pcall(function()
             if isAlive(BoxCompLH_Visual) and BoxCompLH_Visual.K2_DestroyComponent then
@@ -330,12 +380,7 @@ function M.init(pawn, left_hand_comp)
     -- print("[MagReload] BoxCompLH attached to left hand")
 
     pcall(function()
-        if BoxCompLH and BoxCompLH.SetGenerateOverlapEvents then
-            BoxCompLH:SetGenerateOverlapEvents(true)
-            BoxCompLH:SetCollisionObjectType(2) -- WorldDynamic
-            BoxCompLH:SetCollisionResponseToAllChannels(1) -- Overlap everything
-            BoxCompLH:SetCollisionEnabled(1)
-        end
+        withoutCollision(BoxCompLH)
     end)
 
     BoxCompLH.RelativeScale3D.X = cfg.handX
@@ -407,18 +452,10 @@ function M.update_weapon_collision(pawn, weapon_mesh, boxCfg, profileSocket)
             MagBox = nil
             return
         end
-        -- Enable collision on MagBox so UE registers overlaps with BoxCompLH.
-        -- Both boxes must have GenerateOverlapEvents=true and matching collision
-        -- channels for IsOverlappingComponent() to return correct results.
-        pcall(function()
-            MagBox:SetGenerateOverlapEvents(true)
-            MagBox:SetCollisionObjectType(2)           -- WorldDynamic (matches BoxCompLH)
-            MagBox:SetCollisionResponseToAllChannels(1) -- ECR_Overlap
-            MagBox:SetCollisionEnabled(1)              -- Query Only
-        end)
+        pcall(function() withoutCollision(MagBox) end)
         MagBox_Visual = destroyDebugVisual(MagBox_Visual)
         if debugMode then MagBox_Visual = createDebugVisualCube(pawn, MagBox) end
-        -- print("[MagReload] MagBox created and collision enabled")
+        -- print("[MagReload] MagBox created")
     else
         -- print("[MagReload] MagBox already alive, re-attaching")
     end
@@ -491,12 +528,7 @@ function M.update_weapon_collision(pawn, weapon_mesh, boxCfg, profileSocket)
     end
 
     pcall(function()
-        if MagBox and MagBox.SetGenerateOverlapEvents then
-            MagBox:SetGenerateOverlapEvents(true)
-            MagBox:SetCollisionObjectType(2) -- WorldDynamic
-            MagBox:SetCollisionResponseToAllChannels(1) -- Overlap everything
-            MagBox:SetCollisionEnabled(1)
-        end
+        withoutCollision(MagBox)
     end)
 
     -- Apply size and offset
@@ -511,14 +543,14 @@ function M.check_reload_input(state, pawn)
 end
 
 -- Called once per engine tick from Entry.lua (before ptmReload.on_pre_engine_tick).
--- Queries UE's physics overlap between the left-hand box and the mag socket box,
+-- Tests the left-hand box against the mag socket box,
 -- then caches the result so both on_xinput_get_state and tryInterceptReload can
 -- read it without making repeated UObject calls.
 function M.updateOverlapState()
     handOverlapsMag = false
     if not isAlive(BoxCompLH) or not isAlive(MagBox) then return end
     pcall(function()
-        handOverlapsMag = BoxCompLH:IsOverlappingComponent(MagBox)
+        handOverlapsMag = boxesTouch(BoxCompLH, MagBox)
     end)
 end
 
