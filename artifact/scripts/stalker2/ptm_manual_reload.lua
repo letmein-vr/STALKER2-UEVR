@@ -2071,7 +2071,33 @@ function M.launcher.buildMagMesh(pawn, p)
     return comp
 end
 
+-- The meshes a profile keeps are the game's: it unloads them with the gun, and the same gun made anew (inventory, suit
+-- swap, put away and drawn) is no weapon change that would start a new profile. SetStaticMesh with an unloaded one faults
+-- inside the engine (the Rhino's speedloader and bullets, 2026-12-31). So each is kept with its name, and asked for by
+-- that name again before anything is built with it; one that is gone is picked from the gun again.
+function M.keepAsset(profile, field, mesh)
+    profile[field] = mesh
+    profile.assetNames = profile.assetNames or {}
+    profile.assetNames[field] = mesh and mesh:get_full_name() or nil
+end
+
+function M.refreshAssets(profile)
+    for _, field in ipairs({ "cachedMeshAsset", "cachedEmptyMeshAsset", "cachedLoaderAsset", "cachedBulletAsset" }) do
+        local kept = profile[field]
+        if kept then
+            local name = profile.assetNames and profile.assetNames[field]
+            local now = name and findUObjectCached(name) or nil
+            if objAddr(now) ~= objAddr(kept) then
+                profile[field] = now
+                profile.pouchSignature = nil
+                uevr.params.functions.log_info("[Reload] " .. field .. " was unloaded by the game, " .. (now and "found again" or "picked again"))
+            end
+        end
+    end
+end
+
 local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
+    M.refreshAssets(profile)
     weaponMesh = weaponMesh or resolveWeaponMesh(pawn)
     local smClass = getSmClass()
     if not smClass then
@@ -2115,25 +2141,25 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
         return proxy
     end
     if not profile.cachedMeshAsset then
-        profile.cachedMeshAsset = pickMagAsset(weaponMesh, profile, false)
+        M.keepAsset(profile, "cachedMeshAsset", pickMagAsset(weaponMesh, profile, false))
         if profile.cachedMeshAsset then
             print("[Reload][" .. profile.id .. "] Proxy mesh auto-discovered from the weapon's mag children.")
         end
         if not profile.cachedMeshAsset and profile.proxyMesh then
-            profile.cachedMeshAsset = findUObjectCached(profile.proxyMesh)
+            M.keepAsset(profile, "cachedMeshAsset", findUObjectCached(profile.proxyMesh))
         end
     end
     -- The ejected (old) mag shows the empty mag mesh when the weapon has one. false = looked, none.
     local meshAsset = profile.cachedMeshAsset
     if not isHipGrab and not profile.isTubeFed and not isRhinoProfile(profile) then
         if profile.cachedEmptyMeshAsset == nil then
-            profile.cachedEmptyMeshAsset = pickMagAsset(weaponMesh, profile, true) or false
+            M.keepAsset(profile, "cachedEmptyMeshAsset", pickMagAsset(weaponMesh, profile, true) or false)
         end
         if profile.cachedEmptyMeshAsset then meshAsset = profile.cachedEmptyMeshAsset end
     end
 
     if isRhinoProfile(profile) and isHipGrab then
-        if not profile.cachedLoaderAsset and weaponMesh then
+        if not (profile.cachedLoaderAsset and profile.cachedBulletAsset) and weaponMesh then
             pcall(function()
                 local children = weaponMesh.AttachChildren
                 if children then
@@ -2142,9 +2168,9 @@ local function spawnMagProxy(pawn, profile, isHipGrab, weaponMesh)
                         if ok and name then
                             local lower = string.lower(name)
                             if string.find(lower, "sm_loader", 1, true) and not string.find(lower, "injector", 1, true) then
-                                profile.cachedLoaderAsset = child.StaticMesh
+                                M.keepAsset(profile, "cachedLoaderAsset", child.StaticMesh)
                             elseif string.find(lower, "sm_bullet", 1, true) and not string.find(lower, "extractor", 1, true) and not profile.cachedBulletAsset then
-                                profile.cachedBulletAsset = child.StaticMesh
+                                M.keepAsset(profile, "cachedBulletAsset", child.StaticMesh)
                             end
                         end
                     end
@@ -4376,7 +4402,7 @@ local function pouchSource()
         local fresh = pickMagAsset(wm, p, false)
         if fresh == nil and not p.cachedMeshAsset and p.proxyMesh then fresh = findUObjectCached(p.proxyMesh) end
         if fresh ~= nil and objAddr(fresh) ~= objAddr(p.cachedMeshAsset) then
-            p.cachedMeshAsset = fresh
+            M.keepAsset(p, "cachedMeshAsset", fresh)
             p.cachedEmptyMeshAsset = nil
             p.pouchSignature = nil
         end
@@ -4951,7 +4977,7 @@ function M.on_pre_engine_tick(engine, delta, isReloading)
         -- NOT stored in the module-level magMeshes: that list is the "hide these
         -- while reloading" set, and unlike a detachable magazine the tube's
         -- shells should stay visible throughout.
-        if not p.cachedMeshAsset then p.cachedMeshAsset = pickMagAsset(weaponMesh, p, false) end
+        if not p.cachedMeshAsset then M.keepAsset(p, "cachedMeshAsset", pickMagAsset(weaponMesh, p, false)) end
         physDrop.clearVelocity()
         shellProxy = spawnMagProxy(pawn, p, true, weaponMesh)
         if not isAlive(shellProxy) then
