@@ -31,6 +31,7 @@ local controllers = require("libs/controllers")
 local gameState   = require("stalker2.gamestate")
 local mc          = require("gestures.motioncontrollergestures")
 local hands       = require("libs/hands")
+local itemGrips   = require("stalker2.item_grips")
 local plugin      = require("libs/core/plugin")   -- TArray-capable engine calls (SphereOverlapComponents)
 require("libs/enums/unreal")
 
@@ -576,6 +577,51 @@ local GRAB_FINGER_POSE_CLEAR = {
     ["jnt_l_hand_index_03"] = {0.0, 0.0, 0.0},
 }
 
+-- An item with a measured grip (stalker2/item_grips.lua): all five fingers close on its surface while it glides in. The
+-- finger input is locked meanwhile, or the grip press would close the hand to a fist. Other items: GRAB_FINGER_POSE.
+local measured = { pose = nil, opening = false }
+
+function measured.close(itemName, duration)
+    measured.pose = itemGrips.get(itemName)
+    if measured.pose == nil then return end
+    measured.opening = false
+    pcall(function()
+        hands.setInputLocked(Handed.Left, true)
+        -- (parent-relative, so that it works on the IK rig too)
+        hands.blendFingerPose(Handed.Left, duration, function() hands.setHandPose(Handed.Left, measured.pose) end, measured.pose, true)
+    end)
+end
+
+function measured.open()
+    if measured.pose == nil then return end
+    measured.pose = nil
+    measured.opening = true
+    pcall(function()
+        hands.blendFingerPose(Handed.Left, Config and Config.fingerCurlTime or 0.15,
+            function() hands.updateAnimationState(Handed.Left) end, nil, true)
+    end)
+end
+
+-- Every tick: the lock stays on while the item is held and until the fingers are open again.
+function measured.sync()
+    if measured.pose ~= nil then
+        if not hands.isInputLocked(Handed.Left) then hands.setInputLocked(Handed.Left, true) end
+    elseif measured.opening and not hands.isFingerBlending(Handed.Left) then
+        measured.opening = false
+        hands.setInputLocked(Handed.Left, false)
+    end
+end
+
+-- The fingers for an item without a measured grip.
+local function setGrabFingers(pose)
+    if measured.pose ~= nil then return end
+    pcall(function() hands.setHandPose(Handed.Left, pose) end)
+end
+
+local function openGrabFingers()
+    if measured.pose ~= nil then measured.open() else setGrabFingers(GRAB_FINGER_POSE_CLEAR) end
+end
+
 -- ---------------------------------------------------------------------------
 -- State
 -- ---------------------------------------------------------------------------
@@ -1012,9 +1058,8 @@ local function doGrab(actor, isPhysicsProp)
 
     -- Curl the left index finger while holding the item. With a glide the curl is
     -- eased in alongside the item (stepGlide); without one it snaps as before.
-    if glide == nil then
-        pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE) end)
-    end
+    measured.close(grabbedItemName, glideTime)
+    if glide == nil then setGrabFingers(GRAB_FINGER_POSE) end
 
     return true
 end
@@ -1039,6 +1084,8 @@ local function resolveItemOffsets()
             if string.find(nameLower, "bulletbox") or string.find(nameLower, "amm_") then
                 cLocX, cLocY, cLocZ = 5.4, -2.0, 2.9
                 cPitch, cYaw, cRoll = -83.6, 0.0, 177.5
+                -- the two thick boxes further out, or they sit inside the palm
+                if string.find(nameLower, "12x70") then cLocX = 7.1 elseif string.find(nameLower, "762x54") then cLocX = 6.3 end
             elseif string.find(nameLower, "notepad") then
                 cLocX, cLocY, cLocZ = 3.5, 0.5, 10.2
                 cPitch, cYaw, cRoll = -83.8, 0.5, -89.3
@@ -1132,7 +1179,7 @@ local function syncActorToHand()
     if not actorAlive then
         dbg("syncActorToHand: actor pointer went stale — forcing release")
         clearGrabState()
-        pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE_CLEAR) end)
+        openGrabFingers()
         return
     end
 
@@ -1183,11 +1230,11 @@ local function snapInsteadOfGlide()
     if cachedHookState == nil and not startHook(grabbed.mesh) then
         dbg("glide: UEVR_UObjectHook failed, dropping grab")
         clearGrabState()
-        pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE_CLEAR) end)
+        openGrabFingers()
         return
     end
     pcall(function() applyItemOffsets(cachedHookState) end)
-    pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE) end)
+    setGrabFingers(GRAB_FINGER_POSE)
 end
 
 -- Finger curl blend: setHandPose walks each bone through UFunction calls, so the
@@ -1195,6 +1242,7 @@ end
 local FINGER_STEP_SECONDS = 0.033
 
 local function applyFingerBlend(t)
+    if measured.pose ~= nil then return end
     local pose = {}
     for bone, target in pairs(GRAB_FINGER_POSE) do
         pose[bone] = {target[1] * t, target[2] * t, target[3] * t}
@@ -1260,7 +1308,7 @@ local function stepGlide()
         -- and the exact grab curl
         glide = nil
         pcall(function() applyItemOffsets(state) end)
-        pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE) end)
+        setGrabFingers(GRAB_FINGER_POSE)
         return
     end
 
@@ -1279,7 +1327,7 @@ local function stepGlide()
     if not pcall(writeGlideOffsets, state, qslerp(glide.relRot0, glide.relRot1, eased), relLoc) then
         glide = nil
         pcall(function() applyItemOffsets(state) end)
-        pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE) end)
+        setGrabFingers(GRAB_FINGER_POSE)
     end
 end
 
@@ -1613,8 +1661,8 @@ local function doRelease()
     local dropVel = releaseVelocity()
     clearGrabState()
 
-    -- Restore index finger regardless of path
-    pcall(function() hands.setHandPose(Handed.Left, GRAB_FINGER_POSE_CLEAR) end)
+    -- Open the fingers regardless of path
+    openGrabFingers()
 
     if protoID ~= nil then
         -- IN ZONE: suppress the world actor completely.
@@ -1687,6 +1735,7 @@ end
 -- Main tick (throttled to CHECK_INTERVAL_MS)
 -- ---------------------------------------------------------------------------
 local function tick()
+    pcall(measured.sync)
     if gameState.inMenu or gameState.isInventoryPDA then
         if isGrabbing() then
             doRelease()  -- clears finger pose internally
